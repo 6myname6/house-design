@@ -6,8 +6,23 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+/**
+ * 异步任务配置类
+ * 
+ * 定义了2个异步任务线程池：generationExecutor（生成任务）和kbExecutor（知识库入库任务）
+ */
 @Configuration
 public class AsyncConfig {
+    /**
+     * 生成任务专用线程池。
+     *
+     * <p>
+     * 与知识库入库线程池隔离：生成任务包含 HTTP 调用（Embedding）和双库写入，
+     * 与入库任务抢线程会导致两边都变慢。
+     * </p>
+     *
+     * @return 生成线程池，Bean 名 generationExecutor（按字段名注入）
+     */
     @Bean(name = "generationExecutor")
     public ThreadPoolTaskExecutor generationExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -28,8 +43,10 @@ public class AsyncConfig {
     /**
      * 知识库入库专用线程池。
      *
-     * <p>与出图线程池隔离：入库包含 HTTP 调用（Embedding）和双库写入，
-     * 与生成任务抢线程会导致两边都变慢。</p>
+     * <p>
+     * 与出图线程池隔离：入库包含 HTTP 调用（Embedding）和双库写入，
+     * 与生成任务抢线程会导致两边都变慢。
+     * </p>
      *
      * @return 入库线程池，Bean 名 kbExecutor（按字段名注入）
      */
