@@ -38,6 +38,9 @@ deploy/backups/
 # 个人知识库（本地学习总结，不提交）
 docs/知识库/
 
+# 知识库语料（本地生成并导入云端，不提交）
+docs/kb-corpus/
+
 docs/bug优化/
 
 # RAG 升级方案（本地规划稿，停止跟踪）
@@ -50,3 +53,5 @@ docs/eval/run-rag-eval.ps1
 docs/TODO.md
 docs/TODO.md
 docs/eval/run-rag-eval.ps1
+docs/面试/软技能追问话术知识库.md
+docs/面试/Java后端实习-面试话术知识库.md
