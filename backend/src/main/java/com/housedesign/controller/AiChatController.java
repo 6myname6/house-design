@@ -28,9 +28,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 public class AiChatController {
     private final AiChatService aiChatService;
 
-    // 本系统图片唯一可信基址（OSS 公网域名），用于多模态图片 URL 白名单（SSRF 防护）
-    @Value("${app.storage.oss.public-base-url}")
-    private String ossPublicBaseUrl;
+    // 本系统图片唯一可信基址（COS 公网域名），用于多模态图片 URL 白名单（SSRF 防护）
+    @Value("${app.storage.cos.public-base-url}")
+    private String cosPublicBaseUrl;
 
     // AI对话（纯文本/图文/纯图统一入口，手动管理会话记忆）
     @PostMapping("/chat")
@@ -60,7 +60,7 @@ public class AiChatController {
     /**
      * 把已上传图片的可信 URL 转成多模态消息。
      *
-     * 白名单策略（SSRF 防护）：图片已统一持久化到 OSS，只接受本系统 OSS 公网基址，
+     * 白名单策略（SSRF 防护）：图片已统一持久化到 COS，只接受本系统 COS 公网基址，
      * 由模型厂商服务器自行下载；其他域名一律拒绝，防止借模型服务器探测任意外网/内网地址。
      */
     private ImageContent toImageContent(String url) {
@@ -68,8 +68,8 @@ public class AiChatController {
         if (url == null || url.isBlank()) {
             throw new BusinessException(400, "图片地址不能为空");
         }
-        // 2.OSS 公网地址：直接交给模型，由模型厂商服务器自行下载
-        if (url.startsWith(ossPublicBaseUrl + "/")) {
+        // 2.COS 公网地址：直接交给模型，由模型厂商服务器自行下载
+        if (url.startsWith(cosPublicBaseUrl + "/")) {
             return ImageContent.from(URI.create(url));
         }
         // 3.非可信基址：拒绝

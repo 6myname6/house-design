@@ -41,7 +41,7 @@ public class KbDocument {
     /** 文件扩展名（pdf / docx / md 等），用于选择解析器 */
     private String fileExt;
 
-    /** 原文件在阿里云 OSS 的公网地址；非文件来源可为空 */
+    /** 原文件在腾讯云 COS 的公网地址；非文件来源可为空 */
     private String ossUrl;
 
     /** 纯文本来源的原始正文（source_type=TEXT）；文件来源为空，正文由解析产出 */

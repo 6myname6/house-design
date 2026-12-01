@@ -26,7 +26,7 @@
 
 | | |
 | --- | --- |
-| 后端 | Spring Boot 3 + MyBatis-Plus + JWT + Redis 7 + MySQL 8 + PostgreSQL/pgvector，阿里云 OSS 存储 |
+| 后端 | Spring Boot 3 + MyBatis-Plus + JWT + Redis 7 + MySQL 8 + PostgreSQL/pgvector，腾讯云 COS 存储 |
 | 前端 | Vue 3.5 + Vite 5 + Element Plus + Pinia，杂志风设计体系 |
 | AI | 阿里云百炼：Qwen3-VL-Plus（多模态对话/户型识别）+ 万相 wanx2.1-t2i-turbo（文生图）+ text-embedding-v3 / gte-rerank-v2（RAG 向量与精排），LangChain4j + DashScope 接入 |
 | 部署 | Docker Compose 六服务编排，healthcheck 编排 + 每日自动备份 |
@@ -36,13 +36,13 @@
 | 模块 | 能力说明 |
 | --- | --- |
 | **账号体系** | 用户名密码 / 邮箱验证码注册登录（QQ SMTP 真实发信）、邮箱改密、资料编辑、退出登录；JWT 鉴权，登录失败限流（Redis，连败 5 次锁 10 分钟） |
-| **AI 效果图生成** | 户型图 → Qwen3-VL-Plus 视觉识别房间拓扑/面积/bbox → 万相 wanx2.1-t2i-turbo 逐房间写实生图（最多 6 间）→ 异步任务 + 状态轮询（PENDING→PROCESSING→SUCCESS/FAILED）→ 结果转存阿里云 OSS |
+| **AI 效果图生成** | 户型图 → Qwen3-VL-Plus 视觉识别房间拓扑/面积/bbox → 万相 wanx2.1-t2i-turbo 逐房间写实生图（最多 6 间）→ 异步任务 + 状态轮询（PENDING→PROCESSING→SUCCESS/FAILED）→ 结果转存腾讯云 COS |
 | **照片漫游** | Viewer3D 全屏沉浸式预览：呼吸热点跳房、Ken Burns 缓慢扫视 + 鼠标视差营造空间感、户型小地图四向联动、缩略图条、键盘 ←/→ 切换房间 |
 | **AI 设计助手** | 基于 LangChain4j + Qwen3-VL-Plus 的多模态对话：纯文本 / 图片 / 图文混合提问；**RAG 增强**：每轮检索知识库 Top3 注入上下文，回答返回 `[S1]…[Sn]` 引用与出处；支持多轮记忆与会话历史 |
 | **RAG 知识库** | 文件（PDF / Word / Markdown / TXT / HTML，Tika 解析）与文本录入；异步入库状态机 + 3 秒轮询；PUBLIC/PRIVATE 可见性；混合检索（pgvector 向量 + MySQL ngram 关键词 → RRF → gte-rerank-v2 精排）+ 双信号拒答；支持重建索引与删除 |
 | **装修小圈** | 图文发帖（页码分页，每页上限 50）、两级楼中楼评论、帖子/评论独立点赞（UNIQUE 约束防重）、我的帖子、删帖级联清理 |
 | **设计项目** | 5 种预设风格 + 自定义风格要求双输入；项目增删查全程服务端归属校验，404 防枚举探测 |
-| **工程化配套** | 统一上传（扩展名白名单 + UUID 重命名）→ OSS 公网 URL；Swagger 在线接口文档；关键链路单元测试（提示词清洗 / 语料导入 / 图片重试 / 存储下载）；RAG 检索评测集与对照报告 |
+| **工程化配套** | 统一上传（扩展名白名单 + UUID 重命名）→ COS 公网 URL；Swagger 在线接口文档；关键链路单元测试（提示词清洗 / 语料导入 / 图片重试 / 存储下载）；RAG 检索评测集与对照报告 |
 
 ## 项目预览
 
@@ -69,7 +69,7 @@
 3. **一个 Redis 实例，四类键设计**：登录限流（INCR + EXPIRE）、邮箱验证码（TTL + 一次性）、退出登录 token 黑名单、生成防并发锁——四种场景各自独立的键结构与过期策略，键设计见 [docs/数据库设计.md](docs/数据库设计.md) 末尾。
 4. **LangChain4j 声明式 + 原生双路接入**：纯文本对话走 `@AiService` + `@SystemMessage` 角色设定；图文链路因 1.0.1 版本 AiService 不支持图片参数，降级直连 `ChatModel` 手工组装 `TextContent + ImageContent` 多模态消息；模型 429/超时/5xx 统一转译为 503 友好提示，401 配置错误不吞。
 5. **JWT + ThreadLocal 用户上下文**：拦截器校验 token 后写入 `UserContext`，`afterCompletion` 强制清理防止线程池复用串号；所有资源归属一律从服务端上下文取用户 ID，前端伪造无效。
-6. **文件存储接口化抽象**：`FileStorageService` 接口 + 模板方法基类（校验/UUID 命名/MIME 映射），唯一实现为阿里云 OSS；启动时 fail-fast 校验密钥、显式设置 Content-Type 与一年缓存头，业务层与前端对存储介质零感知。
+6. **文件存储接口化抽象**：`FileStorageService` 接口 + 模板方法基类（校验/UUID 命名/MIME 映射），唯一实现为腾讯云 COS；启动时 fail-fast 校验密钥、显式设置 Content-Type 与一年缓存头，业务层与前端对存储介质零感知。
 7. **社区数据一致性**：点赞表 `UNIQUE(目标id, user_id)` 数据库层防重；删帖 `@Transactional` 级联删除评论与两类点赞；`comment_count` 冗余计数器换列表页查询性能。
 8. **RAG 双库分工 + 混合检索**：MySQL `t_kb_chunk` 存正文与 ngram 全文索引，PostgreSQL + pgvector 只存 1024 维向量与 HNSW 索引，靠 `chunk_id` 逻辑关联；检索走「向量 Top20 + 关键词 Top20 → RRF 融合 → gte-rerank-v2 精排 → 双信号拒答」，Rerank 失败降级纯向量。Recall@5 0.88→0.92、拒答率 1.00，对照见 [评测报告](docs/eval/rag-eval-report-2026-11-10.md)。
 9. **生产级容器化部署**：Compose 六服务编排（Nginx / 后端 / MySQL / Redis / PostgreSQL / 备份 sidecar），healthcheck 探活聚合健康（actuator 校验 MySQL+Redis 连通）而非进程存活来控制启动顺序；日志轮转、优雅停机、容器时区对齐北京时间、mysqldump 每日自动备份保留 7 份。
@@ -121,7 +121,7 @@ cd deploy && docker compose up -d --build
 
 ### 方式二：本地开发
 
-**环境要求**：JDK 17+ / Maven 3.8+ / MySQL 8.x / Redis 7.x / PostgreSQL 16 + pgvector / Node.js 18+，以及阿里云 OSS（公共读 bucket，文件存储唯一后端，未配置密钥后端启动即失败）与阿里云百炼 API Key（[bailian.console.aliyun.com](https://bailian.console.aliyun.com) 开通）。
+**环境要求**：JDK 17+ / Maven 3.8+ / MySQL 8.x / Redis 7.x / PostgreSQL 16 + pgvector / Node.js 18+，以及腾讯云 COS（公共读 bucket，文件存储唯一后端，未配置密钥后端启动即失败）与阿里云百炼 API Key（[bailian.console.aliyun.com](https://bailian.console.aliyun.com) 开通）。
 
 **1. 环境变量**（密钥一律环境变量注入，代码库零落地）
 
@@ -130,7 +130,7 @@ cd deploy && docker compose up -d --build
 | `DB_PASSWORD` | MySQL 密码（URL 已带 `createDatabaseIfNotExist=true`，首次启动自动建库） |
 | `REDIS_PASSWORD` | Redis 密码 |
 | `PG_HOST` / `PG_PORT` / `PG_DATABASE` / `PG_USERNAME` / `PG_PASSWORD` | PostgreSQL 向量库连接（默认 `localhost:5432/kb_vector`） |
-| `OSS_ACCESS_KEY_ID` / `OSS_ACCESS_KEY_SECRET` | 阿里云 OSS 密钥（bucket/endpoint 在 `application.yml` 的 `app.storage.oss` 调整） |
+| `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` | 腾讯云 COS 密钥（地域/桶名/访问域名在 `application.yml` 的 `app.storage.cos` 调整） |
 | `BAILIAN_API_KEY` | 阿里云百炼 Key（效果图生成、AI 对话、Embedding、Rerank 共用） |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | QQ 邮箱 SMTP 账号与授权码（邮箱注册/验证码登录用） |
 | `JWT_SECRET` | JWT 签名密钥（生产必须覆盖默认值） |

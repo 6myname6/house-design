@@ -10,7 +10,7 @@
 | P1 | 后端地基（工程骨架 / 统一响应 / 实体建表 / JWT / 配置） | 完成 |
 | P2 | 认证 + 文件上传模块（含 Redis 登录限流、手机验证码登录） | 完成 |
 | P3 | 项目 CRUD + 社区模块（发帖/评论/点赞/楼中楼） | 完成 |
-| P4 | AI 生成链路（直连智谱 CogView，异步 + 轮询 + 阿里云 OSS 持久化） | 完成 |
+| P4 | AI 生成链路（直连智谱 CogView，异步 + 轮询 + 腾讯云 COS 持久化） | 完成 |
 | P4.1 | AI 供应商切换：智谱 → 阿里云百炼专属实例（对话 qwen3-vl-plus 走 OpenAI 兼容协议 / 生图 wanx2.1-t2i-turbo 走 DashScope 异步协议，Key 改名 BAILIAN_API_KEY） | 完成 |
 | P5 | Vue3 前端（登录/项目/小圈/我的/详情+生成，网页端布局） | 进行中 |
 | P5.1 | 杂志风 UI 重构（编辑杂志·建筑工作室设计体系，需求 N-9） | 进行中（基础层+导航/首页/登录标杆页已完成，6 页迁移中） |
@@ -400,8 +400,9 @@
 
 - [ ] **项目列表分页**（§3.2）
 - [ ] **帖子搜索/筛选**（按内容/标签）
-- [x] **对象存储（阿里云 OSS，唯一存储后端）**：`FileStorageService` 抽象 + 模板方法基类 `AbstractFileStorageService`（校验/命名/MIME/远程下载），唯一实现 `OssFileStorageServiceImpl` 无条件装配；单例 `OSSClient`（@PostConstruct fail-fast + @PreDestroy 关连接池）、显式 Content-Type 与一年缓存头。本地磁盘实现与 `/files/**` 静态映射已移除，密钥缺失即启动失败。2026-10-14：历史本地文件（84 个）已一次性迁移至 OSS 并改写数据库 URL；实测上传/公网读 200
-- [ ] **CDN 加速域名**：OSS 已通，后续在其前面挂 CDN，仅需替换 `app.storage.oss.public-base-url`
+- [x] **对象存储（腾讯云 COS，唯一存储后端）**：`FileStorageService` 抽象 + 模板方法基类 `AbstractFileStorageService`（校验/命名/MIME/远程下载），唯一实现 `CosFileStorageServiceImpl` 无条件装配；单例 `COSClient`（@PostConstruct fail-fast + @PreDestroy 关连接池）、显式 Content-Type 与一年缓存头。本地磁盘实现与 `/files/**` 静态映射已移除，密钥缺失即启动失败。2026-10-14 历史本地文件迁至阿里云 OSS；**2026-11-30 存储后端由阿里云 OSS 切换为腾讯云 COS**（桶 `housedesign-1510952277` / ap-guangzhou），SDK 由 `aliyun-sdk-oss` 换为 `cos_api`，配置段 `app.storage.oss` → `app.storage.cos`，密钥变量 `OSS_ACCESS_KEY_*` → `TENCENTCLOUD_SECRET_ID`/`TENCENTCLOUD_SECRET_KEY`；OSS 侧历史图片未迁移（数据库旧 URL 会 404，需另行回填）
+- [ ] **存量 OSS 图片回填**：数据库内仍存 `mybucket0100.oss-cn-beijing.aliyuncs.com` 绝对 URL（头像/帖子图/评论图/项目设计图/生成结果/知识库源文件），OSS 停服后这些记录失效，后续如需恢复需重新上传并批量改写 URL
+- [ ] **CDN 加速域名**：COS 已通，后续在其前面挂 CDN，仅需替换 `app.storage.cos.public-base-url`
 
 ## 互踢登录与 AI 会话历史上云（A-12 / A-13，2026-10-19 详设）
 

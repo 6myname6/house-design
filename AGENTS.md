@@ -4,7 +4,7 @@
 
 ## 项目
 - 全栈单体：`backend/`（Spring Boot 3.2.5 / JDK 17 / MyBatis-Plus）、`frontend/`（Vue 3.5 / Vite 5 / Element Plus）、`deploy/`（Docker Compose）。
-- 数据：MySQL 8（业务）、Redis 7（限流/验证码/锁）、PostgreSQL 16 + pgvector（RAG 向量）、阿里云 OSS（唯一文件存储）。
+- 数据：MySQL 8（业务）、Redis 7（限流/验证码/锁）、PostgreSQL 16 + pgvector（RAG 向量）、腾讯云 COS（唯一文件存储）。
 - AI：阿里云百炼，Key 走 `BAILIAN_API_KEY`；线上地址 `http://101.201.226.45`。
 
 ## 命令（优先使用，勿猜）
@@ -22,7 +22,7 @@
 
 ## 结构与分层
 - 后端：`controller` 只收参/调服务/包 `Result`；业务在 `Service`+`impl`；`dto/request|response` 不复用实体；`mapper` 用 MyBatis-Plus；`common` 放横切能力；`Utils` 为 `final` 静态工具。
-- 前端：`api/` 接口封装、`views/` 页面、`stores/` Pinia、`router/` 路由、`styles/` 设计令牌；图片直接用 OSS 公网 URL。
+- 前端：`api/` 接口封装、`views/` 页面、`stores/` Pinia、`router/` 路由、`styles/` 设计令牌；图片直接用 COS 公网 URL。
 - `docs/` 是契约事实源：需求、接口、数据库、部署、TODO 与代码同改。
 
 ## 必须遵守
@@ -30,7 +30,7 @@
 - 入参用 DTO + `@Valid`；业务失败抛 `BusinessException`，统一 `Result`；禁止用 `null`/`Result.error` 表示业务失败。
 - 资源归属一律取 `UserContext.getUserId()`；不存在与越权统一 404。
 - 密码只存 BCrypt；日志禁止出现明文密码、验证码、完整邮箱（邮箱掩码）。
-- 所有密钥/密码走环境变量；OSS 是唯一存储后端，不做本地回退。
+- 所有密钥/密码走环境变量；COS 是唯一存储后端，不做本地回退。
 - 新代码必须有类/方法/字段注释，并沿用现有命名与分层。
 - 提交前保证 `mvn clean test` 与（前端改动时）`npm run build` 通过，并说明验证结果。
 - 后端由用户手写时，只给思路、10 行以内片段并负责审查；前端功能可直接实现。
@@ -48,7 +48,7 @@
 | --- | --- |
 | 时间差 8 小时 | 容器显式 `TZ=Asia/Shanghai` |
 | 生成任务先超时后成功 | 长任务刷新 `updated_at`，对账前查 Redis 占位 |
-| OSS 签名 URL curl 200、程序 403 | WebClient 用 `URI.create(url)` 重载 |
+| 对象存储签名 URL curl 200、程序 403 | WebClient 用 `URI.create(url)` 重载 |
 | 备份恢复 `No database selected` | `mysqldump` 必须带 `--databases` |
 | PowerShell 5 命令串联失败 | 用 `;` 不用 `&&`；SQL 经文件/stdin 传入 |
 

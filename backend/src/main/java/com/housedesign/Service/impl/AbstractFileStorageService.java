@@ -19,7 +19,7 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * 文件存储公共基类：把「存到哪里」无关的逻辑收敛在一处。
  *
- * 子类只负责真正的落库动作（当前唯一实现为阿里云 OSS），
+ * 子类只负责真正的落库动作（当前唯一实现为腾讯云 COS），
  * 校验规则、命名规则、远程下载这些"存储介质无关"的部分都放这里。
  */
 @Slf4j
@@ -30,7 +30,7 @@ public abstract class AbstractFileStorageService implements FileStorageService {
     // 知识库文档白名单：与 Controller 接受的上传类型保持一致，杜绝可执行文件
     protected static final Set<String> DOCUMENT_EXTENSIONS = Set.of("pdf", "doc", "docx", "md", "markdown", "txt",
             "html", "htm");
-    // 扩展名 -> MIME：OSS 必须手工塞进 ObjectMetadata，
+    // 扩展名 -> MIME：COS 必须手工塞进 ObjectMetadata，
     // 否则浏览器拿到 application/octet-stream 会把图片当成附件下载而不是直接显示
     private static final Map<String, String> CONTENT_TYPES = Map.of(
             "jpg", "image/jpeg",
@@ -125,7 +125,7 @@ public abstract class AbstractFileStorageService implements FileStorageService {
     protected byte[] downloadBytes(String url) {
         ResponseEntity<byte[]> response;
         try {
-            // 用 java.net.URI 重载：String 重载会走 UriTemplate 再编码，把签名里的 %2F 变 %252F 导致 OSS 403
+            // 用 java.net.URI 重载：String 重载会走 UriTemplate 再编码，把签名里的 %2F 变 %252F 导致对象存储 403
             response = HTTP.get().uri(URI.create(url)).retrieve()
                     .toEntity(byte[].class)
                     .block(Duration.ofSeconds(60));
@@ -159,7 +159,7 @@ public abstract class AbstractFileStorageService implements FileStorageService {
     protected byte[] downloadDocumentBytes(String url) {
         ResponseEntity<byte[]> response;
         try {
-            // 用 java.net.URI 重载：String 重载会走 UriTemplate 再编码，把签名里的 %2F 变 %252F 导致 OSS 403
+            // 用 java.net.URI 重载：String 重载会走 UriTemplate 再编码，把签名里的 %2F 变 %252F 导致对象存储 403
             response = HTTP.get().uri(URI.create(url)).retrieve()
                     .toEntity(byte[].class)
                     .block(Duration.ofSeconds(60));

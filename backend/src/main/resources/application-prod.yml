@@ -39,9 +39,9 @@ app:
     # 生产必须显式注入 JWT_SECRET，缺失直接启动失败
     secret: ${JWT_SECRET}
   storage:
-    oss:
-      access-key-id: ${OSS_ACCESS_KEY_ID}
-      access-key-secret: ${OSS_ACCESS_KEY_SECRET}
+    cos:
+      secret-id: ${TENCENTCLOUD_SECRET_ID}
+      secret-key: ${TENCENTCLOUD_SECRET_KEY}
   rag:
     vector-store:
       # 生产密码无默认值：缺失直接启动失败

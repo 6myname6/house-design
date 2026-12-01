@@ -132,10 +132,11 @@
             <artifactId>langchain4j-spring-boot-starter</artifactId>
             <version>${langchain4j.version}</version>
         </dependency>
+        <!-- 腾讯云 COS：系统唯一文件存储后端的 SDK（公有云走 Region 自动拼访问域名） -->
         <dependency>
-            <groupId>com.aliyun.oss</groupId>
-            <artifactId>aliyun-sdk-oss</artifactId>
-            <version>3.18.5</version>
+            <groupId>com.qcloud</groupId>
+            <artifactId>cos_api</artifactId>
+            <version>5.6.283</version>
         </dependency>
               <dependency>
             <groupId>cn.hutool</groupId>

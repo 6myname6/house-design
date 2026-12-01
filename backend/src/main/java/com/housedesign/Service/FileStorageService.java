@@ -5,7 +5,7 @@ import org.springframework.web.multipart.MultipartFile;
 /**
  * FileStorageService —— 文件存储抽象。
  *
- * 当前唯一实现为 {@code OssFileStorageServiceImpl}：文件上传到阿里云 OSS，
+ * 当前唯一实现为 {@code CosFileStorageServiceImpl}：文件上传到腾讯云 COS，
  * 返回可直接访问的公网 URL，调用方无需关心底层介质。
  */
 public interface FileStorageService {
@@ -25,6 +25,12 @@ public interface FileStorageService {
 
     String uploadDocument(MultipartFile file, String dir);
 
+    /**
+     * 按公网 URL 回源下载文档原始字节（知识库解析用）。
+     *
+     * @param url 本系统存储返回的公网地址
+     * @return 文件字节；超过 app.storage.max-download-bytes 时抛异常
+     */
     byte[] downloadDocument(String url);
 
 }
