@@ -13,6 +13,7 @@ import org.springframework.util.StringUtils;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.housedesign.Service.FloorPlanAnalysisService;
+import com.housedesign.common.PromptLoader;
 import com.housedesign.dto.ai.FloorPlanResult;
 import com.housedesign.dto.ai.RoomBBox;
 import com.housedesign.dto.ai.RoomPlan;
@@ -44,8 +45,12 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class ZhipuFloorPlanAnalysisServiceImpl implements FloorPlanAnalysisService {
 
+    /** 户型识别系统提示词文件名：外置于 prompts/ 目录，占位符 {{maxRooms}} 由配置替换 */
+    private static final String SYSTEM_PROMPT_FILE = "floorplan-system.md";
+
     private final ChatModel chatModel;
     private final ObjectMapper objectMapper;
+    private final PromptLoader promptLoader;
 
     @Value("${app.ai.max-rooms:6}")
     private int maxRooms;
@@ -84,32 +89,14 @@ public class ZhipuFloorPlanAnalysisServiceImpl implements FloorPlanAnalysisServi
 
     // ---- 消息构造 ----
 
+    /**
+     * 取外置提示词并回填动态参数：文件由 PromptLoader 读一次后常驻内存，这里只做字符串替换。
+     *
+     * @return 完整的系统提示词全文
+     */
     private String buildSystemPrompt() {
-        return """
-                你是一名资深住宅户型分析师。用户会给你一张住宅户型图，你必须只输出一个 JSON 对象，
-                不要输出任何解释文字、markdown 标题或 JSON 以外的内容。JSON 结构如下：
-                {
-                  "apartmentType": "户型类型，如 两室一厅",
-                  "entryRoomId": "入户首先进入的主要房间英文 id，通常是客厅 living",
-                  "rooms": [
-                    {
-                      "id": "房间英文蛇形小写标识，如 living/dining/kitchen/master_bedroom/second_bedroom/study/bathroom，同套唯一",
-                      "name": "房间中文名，如 客厅",
-                      "approxArea": "依据图中尺寸标注或相对比例估算的面积量级，如 约18㎡；无法判断时给合理估值",
-                      "features": "30~60字：开间/进深感受、门窗位置与朝向、与其他空间的连通方式，将用于生成该房间写实装修效果图",
-                      "connects": ["有实际门洞直接相连的房间 id"],
-                      "doorSides": ["与 connects 严格同序，站在该房间中央、面朝房间主要开窗方向时，通往该相连房间的门在画面的方位：left/center/right"],
-                      "bbox": {"x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0}
-                    }
-                  ]
-                }
-                硬性要求：
-                1. 只列主要室内空间（客厅、餐厅、厨房、卫生间、卧室、书房等），最多 %d 个；阳台、玄关、过道等小空间并入相邻房间，不单独列出；
-                2. bbox 是该房间在整张户型图中的归一化矩形：左上角为原点，x/y/w/h 均为 0~1 的小数；无法判断时 bbox 输出 null；
-                3. connects 必须双向闭合：A 连接 B，则 B 的 connects 也必须包含 A；禁止出现 rooms 中不存在的 id；
-                4. entryRoomId 必须是 rooms 中已存在的 id，优先客厅；
-                5. 依据图中尺寸标注和相对比例判断面积，绝不臆造户型图中不存在的房间。
-                """.formatted(maxRooms);
+        return promptLoader.load(SYSTEM_PROMPT_FILE)
+                .replace("{{maxRooms}}", String.valueOf(maxRooms));
     }
 
     /**

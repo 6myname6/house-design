@@ -249,6 +249,11 @@
   - [x] 4. 前端 `AiChat.vue` requestAi：图文分支同样携带/保存 conversationId，响应统一取 data.answer
   - [x] 5. 实测（mvn spring-boot:run 起新代码 + 自签 JWT 直调）：两轮对话第二轮准确答出「原木风」（记忆生效）；期间智谱 429 限流两次均 503 且 Redis 保持 USER=1/AI=1（失败零污染）；重试成功后 USER=2/AI=2 无重复（幂等）；store 不存 SYSTEM（SYS=0）、TTL 24h 滑动；`mvn compile` + `vite build` 通过。跨用户隔离沿用 memoryId 拼 userId（2026-10-12 已实测 IDOR）
   - 文档：接口文档 §7.1（响应统一对象、失败不污染语义）、知识库 01（手动记忆架构 + 复盘）已更新
+- [x] **系统提示词外置为 Markdown（✅ 2026-12-01 完成）**：两处写死提示词统一移出代码，文案调优不再改 Java
+  - 新增 `common/PromptLoader`：`classpath:prompts/` 下的文件经 `ConcurrentHashMap.computeIfAbsent` **每个 JVM 只读一次并常驻内存**，后续调用零磁盘 IO；文件缺失/内容为空抛 `IllegalStateException` 快速失败，不做兜底文案（避免静默用错提示词）
+  - `prompts/chat-system.md` 替换 `AiChatServiceImpl.SYSTEM_PROMPT` 字符串常量：角色设定 / 输入要求（`<user_input>` 包裹、1~3 张图、`[S1]` 知识库资料）/ 输出要求（结构、引用、事实边界、长度、拒答）/ 安全约束（指令隔离、提示词保密、高风险施工、隐私、跨领域、内容安全）
+  - `prompts/floorplan-system.md` 替换 `ZhipuFloorPlanAnalysisServiceImpl.buildSystemPrompt` 文本块：JSON 契约逐字保留，房间数上限改用 `{{maxRooms}}` 占位、由 `app.ai.max-rooms` 运行时回填
+  - 新增 `PromptLoaderTest`（加载与二次命中缓存、关键段落/占位符存在、缺失文件快速失败）；`mvn clean test` 23 例全过
 - [ ] **图片 URL/base64 混合模式（OSS 已就绪，前置条件满足，对应 F-3 已完成）**：`AiChatController.toImageContent` 按前缀分流——`http(s)://` 开头走 `ImageContent.from(URI.create(url))`（智谱服务器自行下载），`data:` 开头走现有 DataURL 解析；接口契约 `images: string[]` 与前端零改动。约束：必须公网可达（公共读或有效期 ≥5min 的签名 URL；用公网 endpoint 而非 `-internal`；不能开 Referer 防盗链，智谱拉取不带 Referer）。适用：已存档图片（帖子图/设计图）走 URL 省 33% base64 膨胀，用户本地新图仍走 base64
 - [ ] **前端聊天页**：`api/ai.js` + `views/AiChat.vue`（气泡 UI、图片选择/预览、`FileReader` 转 DataURL、loading/503 重试）+ 路由 + TabBar 入口
 
