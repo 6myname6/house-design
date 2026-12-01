@@ -18,7 +18,7 @@ import com.sun.net.httpserver.HttpServer;
 
 /**
  * 验证第 11 项错误分类：429/5xx 可重试（429 透传 Retry-After），其余 4xx 立即失败。
- * generateImageUrl 固定 POST /images/generations，故每个用例起独立 mock 端口。
+ * generateImageUrl 固定 POST /services/aigc/text2image/image-synthesis，故每个用例起独立 mock 端口。
  */
 class AIimageServiceRetryTest {
 
@@ -61,7 +61,7 @@ class AIimageServiceRetryTest {
 
     private void prepareServer(int status, String retryAfter) throws Exception {
         server = HttpServer.create(new InetSocketAddress(0), 0);
-        server.createContext("/images/generations", (HttpExchange ex) -> {
+        server.createContext("/services/aigc/text2image/image-synthesis", (HttpExchange ex) -> {
             ex.getResponseHeaders().set("Content-Type", "application/json");
             if (retryAfter != null) {
                 ex.getResponseHeaders().set("Retry-After", retryAfter);
