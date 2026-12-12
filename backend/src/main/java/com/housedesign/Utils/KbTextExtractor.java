@@ -16,17 +16,20 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 @Slf4j
 public class KbTextExtractor {
-    // 纯文本直接按UTF-8读，保留#章节层级给结构感知分块
+    /** 直接按 UTF-8 读取的纯文本扩展名集合，保留 # 章节层级与换行结构，供结构感知分块使用。 */
     private static final Set<String> PLAIN_TEXT_EXTENSIONS = Set.of("md", "markdown", "txt");
-    // Tika实例复用
+    /** 通用文档解析器实例，在多次提取之间复用。 */
     private final Tika tika = new Tika();
 
     /**
-     * 按扩展名提取正文
-     * 
-     * @param ext   小写拓展名
-     * @param bytes 文件字节
-     * @return 纯文本
+     * 按扩展名提取上传文件正文。
+     * md、markdown、txt 直接按 UTF-8 解码以保留章节结构，其他格式交给 Tika 解析。
+     *
+     * @param ext   文件扩展名，大小写不敏感；null 按非纯文本处理
+     * @param bytes 文件原始字节，不能为空
+     * @return 解码或解析得到的文本，不额外执行 trim
+     * @throws IllegalArgumentException 文件字节为 null 或空时抛出
+     * @throws IllegalStateException Tika 解析失败、文件加密或损坏时抛出
      */
     public String extract(String ext, byte[] bytes) {
         if (bytes == null || bytes.length == 0) {

@@ -21,18 +21,29 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
+/**
+ * AI 对话接口：统一处理纯文本、图文和纯图提问，并维护会话记忆。
+ * 图片地址仅允许使用本系统 COS 公网基址，避免模型服务被用于访问不可信地址。
+ */
 @RequestMapping("/api/ai")
 @RestController
 @RequiredArgsConstructor
 @Slf4j
 public class AiChatController {
+
+    /** AI 对话业务服务，负责会话记忆、消息组装与模型调用。 */
     private final AiChatService aiChatService;
 
-    // 本系统图片唯一可信基址（COS 公网域名），用于多模态图片 URL 白名单（SSRF 防护）
+    /** 本系统图片唯一可信基址（COS 公网域名），用于多模态图片 URL 白名单（SSRF 防护）。 */
     @Value("${app.storage.cos.public-base-url}")
     private String cosPublicBaseUrl;
 
-    // AI对话（纯文本/图文/纯图统一入口，手动管理会话记忆）
+    /**
+     * 发起 AI 对话；问题与图片不能同时为空，图片会先经过 COS 地址白名单校验。
+     *
+     * @param aiChatRequest 包含会话 ID、文本问题及图片 URL 列表的请求参数
+     * @return AI 回复及当前会话记忆信息
+     */
     @PostMapping("/chat")
     public Result<AiChatMemoryResponse> aiChat(@RequestBody @Valid AiChatRequest aiChatRequest) {
 
@@ -62,6 +73,10 @@ public class AiChatController {
      *
      * 白名单策略（SSRF 防护）：图片已统一持久化到 COS，只接受本系统 COS 公网基址，
      * 由模型厂商服务器自行下载；其他域名一律拒绝，防止借模型服务器探测任意外网/内网地址。
+     *
+     * @param url 待转换的图片公网 URL
+     * @return 可供多模态消息使用的图片内容
+     * @throws BusinessException URL 为空或不属于可信 COS 基址时抛出 400 业务异常
      */
     private ImageContent toImageContent(String url) {
         // 1.空值防御

@@ -22,6 +22,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class FileController {
 
+    /** 文件存储服务，负责校验并上传文件到腾讯云 COS。 */
     private final FileStorageService fileStorageService;
 
     /**

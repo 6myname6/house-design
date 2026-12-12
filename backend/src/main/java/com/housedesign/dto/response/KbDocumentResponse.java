@@ -33,7 +33,7 @@ public class KbDocumentResponse {
     /** 可见性：PUBLIC / PRIVATE */
     private KbVisibility visibility;
 
-    /** 入库状态 */
+    /** 入库状态：PENDING=等待处理，PARSING=解析中，INDEXING=分块与索引中，READY=可检索，FAILED=入库失败 */
     private KbDocumentStatus status;
 
     /** 失败原因，仅 status = FAILED 时有值 */

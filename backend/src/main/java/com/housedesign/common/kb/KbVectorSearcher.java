@@ -20,24 +20,39 @@ import lombok.RequiredArgsConstructor;
 @Component
 @RequiredArgsConstructor
 public class KbVectorSearcher {
+    /** pgvector 专用 JdbcTemplate，按字段名匹配独立数据源对应的 Bean */
     private final JdbcTemplate pgVectorJdbcTemplate;
+    /** 将用户问题转换为查询向量的 Embedding 模型 */
     private final EmbeddingModel embeddingModel;
 
-    /** 检索候选：分块id +文档id +相似度 */
+    /**
+     * 向量检索候选。
+     *
+     * @param chunkId 命中的知识分块 ID，对应 MySQL t_kb_chunk 主键
+     * @param documentId 分块所属文档 ID
+     * @param score 由余弦距离换算的相似度，越接近 1 越相关
+     */
     public record Candidate(Long chunkId, Long documentId, double score) {
     }
 
-    /** 把问题算成向量 */
+    /**
+     * 调用 Embedding 模型把问题文本转换为向量。
+     *
+     * @param query 用户检索问题
+     * @return 与库中分块向量维度一致的查询向量
+     */
     public float[] embedQuery(String query) {
         return embeddingModel.embed(query).content().vector();
     }
 
     /**
-     * 指定文档范围选取余弦topK
-     * 
+     * 在指定文档范围内按余弦距离升序选取 topK，并换算为相似度。
+     * 文档 ID 列表通过动态数量的占位符传入；空范围直接返回空列表。
+     *
      * @param vector      问题向量
-     * @param documentIds 文档id列表
-     * @param limit       候选条数
+     * @param documentIds 允许检索的文档 ID 列表
+     * @param limit       最多返回的候选条数，作为 SQL LIMIT 参数
+     * @return 按余弦相似度从高到低排列的候选列表
      */
     public List<Candidate> topK(float[] vector, List<Long> documentIds, int limit) {
         if (documentIds == null || documentIds.isEmpty()) {

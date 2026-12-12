@@ -17,6 +17,12 @@ import com.zaxxer.hikari.HikariDataSource;
 @Configuration
 public class PrimaryDataSourceConfig {
 
+    /**
+     * 构建 MySQL 主数据源并绑定 Hikari 连接池配置。
+     *
+     * @param properties Spring Boot 已绑定的主数据源基础属性
+     * @return 标记为首选的 Hikari 数据源，供 MyBatis-Plus 和业务事务使用
+     */
     @Primary
     @Bean
     @ConfigurationProperties("spring.datasource.hikari")

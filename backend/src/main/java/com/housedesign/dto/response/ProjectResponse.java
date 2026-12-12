@@ -23,10 +23,10 @@ public class ProjectResponse {
     /** 项目描述（可为空） */
     private String description;
 
-    /** 装修风格 code（如 modern-minimalist） */
+    /** 用户自定义风格或设计要求（自由文本，可能为空） */
     private String style;
 
-    /** 装修风格中文名（由 Service 层根据 style 解析填充，如「现代简约」） */
+    /** 预设风格中文名（由 Service 层根据 styleLabel 中保存的风格 code 解析填充，如「现代简约」） */
     private String styleLabel;
 
     /** 设计图可访问 URL */

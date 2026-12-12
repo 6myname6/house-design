@@ -18,15 +18,31 @@ import com.housedesign.mapper.ProjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * 设计项目管理实现。
+ *
+ * <p>创建项目时先上传设计图再写入 MySQL；查询、详情和删除均使用登录上下文中的用户 ID
+ * 校验归属，不存在与越权访问统一返回 404。</p>
+ */
 @RequiredArgsConstructor
 @Service
 @Slf4j
 public class ProjectServiceImpl implements ProjectService {
+    /** 设计项目表 Mapper。 */
     private final ProjectMapper projectMapper;
+    /** 文件存储服务，负责将项目设计图上传到 COS 并返回公网 URL。 */
     private final FileStorageService fileStorageService;
 
-    // 创建项目
-
+    /**
+     * 校验风格参数、上传设计图并创建当前用户的项目。
+     *
+     * @param name 项目名称
+     * @param description 项目描述，可为空
+     * @param style 自定义风格要求，与 styleLabel 至少一个非空白
+     * @param styleLabel 预设风格 code，必须是受支持的枚举值
+     * @param designImage 项目户型图或设计图文件
+     * @return 新建项目详情，预设风格以中文标签返回
+     */
     @Override
     public ProjectResponse createProject(String name, String description,
             String style, String styleLabel,
@@ -69,7 +85,11 @@ public class ProjectServiceImpl implements ProjectService {
         return projectResponse;
     }
 
-    // 我的项目
+    /**
+     * 查询当前用户的项目并按创建时间倒序返回。
+     *
+     * @return 当前用户的项目响应列表
+     */
     @Override
     public List<ProjectResponse> listMyProjects() {
         Long userId = UserContext.getUserId();
@@ -83,7 +103,12 @@ public class ProjectServiceImpl implements ProjectService {
                 .toList();
     }
 
-    /** 实体 → 响应体（隐藏 userId、designImagePath 等内部字段） */
+    /**
+     * 将项目实体转换为响应体，隐藏用户 ID 等内部字段，并把风格 code 转为中文标签。
+     *
+     * @param project 项目实体
+     * @return 项目展示响应
+     */
     private ProjectResponse toResponse(DesignProject project) {
         ProjectResponse resp = new ProjectResponse();
         resp.setId(project.getId());
@@ -99,7 +124,13 @@ public class ProjectServiceImpl implements ProjectService {
         return resp;
     }
 
-    // 项目详情
+    /**
+     * 查询当前用户自己的项目详情。
+     *
+     * @param id 项目 ID
+     * @return 项目详情
+     * @throws BusinessException 项目不存在或不属于当前用户时返回 404
+     */
     @Override
     public ProjectResponse getProjectDetail(Long id) {
         Long userId = UserContext.getUserId();
@@ -111,7 +142,12 @@ public class ProjectServiceImpl implements ProjectService {
         return toResponse(project);
     }
 
-    // 删除项目
+    /**
+     * 删除当前用户自己的项目记录。
+     *
+     * @param id 项目 ID
+     * @throws BusinessException 项目不存在或不属于当前用户时返回 404
+     */
     @Override
     public void delProject(Long id) {
         Long userId = UserContext.getUserId();

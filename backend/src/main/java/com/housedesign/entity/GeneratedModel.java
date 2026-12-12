@@ -38,7 +38,7 @@ public class GeneratedModel {
     /** 预览缩略图 URL */
     private String previewImageUrl;
 
-    /** 全景图 URL（智谱出图时填充） */
+    /** 全景图 URL（生成成功时填充入口房间效果图） */
     private String panoramaUrl;
 
     /** 3D 场景 JSON（LONGTEXT，程序化渲染用） */

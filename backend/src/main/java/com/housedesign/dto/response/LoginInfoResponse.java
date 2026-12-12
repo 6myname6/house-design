@@ -12,6 +12,9 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @Data
 public class LoginInfoResponse {
+    /** 登录用户 ID */
     private Long id;
+
+    /** JWT 访问令牌，后续请求用于身份鉴权 */
     private String token;
 }

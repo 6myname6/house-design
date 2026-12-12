@@ -21,10 +21,25 @@ import org.springframework.web.servlet.HandlerInterceptor;
 @Component
 public class JwtInterceptor implements HandlerInterceptor {
 
+    /** JWT 解析与有效性校验工具。 */
     private final JwtUtil jwtUtil;
+
+    /** 已注销或失效令牌的黑名单服务。 */
     private final TokenBlackListService tokenBlackListService;
+
+    /** 当前账号有效登录令牌的校验服务，用于限制单点登录状态。 */
     private final ActiveTokenService activeTokenService;
 
+    /**
+     * 在控制器执行前校验 Bearer Token，并将通过校验的用户 ID 写入线程上下文。
+     * OPTIONS 跨域预检请求直接放行；校验失败时写入 401 JSON 响应。
+     *
+     * @param request 当前 HTTP 请求，用于读取 Authorization 请求头和请求方法
+     * @param response 当前 HTTP 响应，用于在拒绝时设置状态码和响应体
+     * @param handler 即将执行的处理器
+     * @return 校验通过或为预检请求时返回 true，否则返回 false
+     * @throws Exception 写入 401 响应体时发生的 I/O 异常
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
@@ -56,6 +71,14 @@ public class JwtInterceptor implements HandlerInterceptor {
         return true;
     }
 
+    /**
+     * 请求处理完成后清理线程上下文，避免线程池复用导致用户身份串用。
+     *
+     * @param request 当前 HTTP 请求
+     * @param response 当前 HTTP 响应
+     * @param handler 已执行的处理器
+     * @param ex 处理器执行过程中抛出的异常，无异常时为 null
+     */
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler,
             Exception ex) {
@@ -63,7 +86,14 @@ public class JwtInterceptor implements HandlerInterceptor {
         UserContext.clear();
     }
 
-    /** 返回 401 和统一格式的响应体 */
+    /**
+     * 向客户端写入 HTTP 401 状态码和统一格式的 JSON 错误响应。
+     *
+     * @param response 当前 HTTP 响应
+     * @param message 返回给客户端的未认证原因
+     * @return 固定返回 false，用于中止后续处理器执行
+     * @throws Exception 获取响应输出流或写入响应体时发生的 I/O 异常
+     */
     private boolean reject(HttpServletResponse response, String message) throws Exception {
         response.setStatus(401);
         response.setContentType("application/json;charset=UTF-8");

@@ -36,20 +36,36 @@ import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * 社区帖子、评论与点赞业务实现。
+ *
+ * <p>用户身份统一取自登录上下文；删除、点赞切换等多表写入使用事务保证一致性。
+ * 帖子列表批量查询当前用户点赞记录以避免 N+1，冗余计数通过原子 SQL 更新。</p>
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 
 public class PostServiceImpl implements PostService {
+    /** 帖子表 Mapper，同时维护帖子冗余点赞数和评论数。 */
     private final PostMapper postMapper;
+    /** 用户表 Mapper，用于补充作者及被回复者信息。 */
     private final UserMapper userMapper;
+    /** 帖子点赞关系 Mapper。 */
     private final PostLikeMapper postLikeMapper;
+    /** 帖子评论与回复 Mapper。 */
     private final PostCommentMapper postCommentMapper;
+    /** 评论点赞关系 Mapper。 */
     private final CommentLikeMapper commentLikeMapper;
 
-    // 类内公共工具方法
-
-    // 帖子实体->帖子响应体（likedByMe 由调用方按当前用户批量查询后传入）
+    /**
+     * 将帖子实体转换为响应体。
+     *
+     * @param post 帖子实体及冗余计数
+     * @param user 帖子作者
+     * @param likedByMe 当前用户是否已点赞，由调用方批量查询后传入
+     * @return 不包含评论列表的帖子响应
+     */
     private PostResponse toResponse(Post post, User user, boolean likedByMe) {
         PostResponse postResponse = new PostResponse();
         postResponse.setAuthorAvatar(user.getAvatar());
@@ -66,7 +82,12 @@ public class PostServiceImpl implements PostService {
         return postResponse;
     }
 
-    /** 评论实体 → 响应体（补作者 + 点赞信息） */
+    /**
+     * 将评论实体转换为响应体，并查询补充作者、被回复者及当前用户点赞信息。
+     *
+     * @param comment 评论或回复实体
+     * @return 评论展示响应
+     */
     private CommentResponse toCommentResponse(PostComment comment) {
         User author = userMapper.selectById(comment.getUserId());
         CommentResponse resp = new CommentResponse();
@@ -89,21 +110,36 @@ public class PostServiceImpl implements PostService {
         return resp;
     }
 
-    // 统计帖子点赞数
+    /**
+     * 实时统计帖子点赞关系数。
+     *
+     * @param postId 帖子 ID
+     * @return 点赞总数
+     */
     private int countPostLikes(Long postId) {
         return Math.toIntExact(postLikeMapper.selectCount(
                 new LambdaQueryWrapper<PostLike>()
                         .eq(PostLike::getPostId, postId)));
     }
 
-    /** 统计评论点赞数 */
+    /**
+     * 实时统计评论点赞关系数。
+     *
+     * @param commentId 评论 ID
+     * @return 评论点赞总数
+     */
     private int countCommentLikes(Long commentId) {
         return Math.toIntExact(commentLikeMapper.selectCount(
                 new LambdaQueryWrapper<CommentLike>()
                         .eq(CommentLike::getCommentId, commentId)));
     }
 
-    /** 当前用户是否赞过该评论 */
+    /**
+     * 判断当前登录用户是否已点赞指定评论。
+     *
+     * @param commentId 评论 ID
+     * @return 存在当前用户点赞记录时返回 true
+     */
     private boolean isCommentLiked(Long commentId) {
         Long userId = UserContext.getUserId();
         return commentLikeMapper.selectCount(
@@ -114,7 +150,12 @@ public class PostServiceImpl implements PostService {
 
     // 业务方法
 
-    // 发布帖子
+    /**
+     * 以当前用户为作者插入新帖子，并返回初始响应。
+     *
+     * @param postRequest 帖子正文和图片 URL 列表
+     * @return 新帖子详情，当前用户尚未点赞
+     */
     @Override
     public PostResponse postApost(PostRequest postRequest) {
         Long userId = UserContext.getUserId();
@@ -135,7 +176,14 @@ public class PostServiceImpl implements PostService {
         return toResponse(post, user, false);
     }
 
-    // 帖子列表
+    /**
+     * 分页查询帖子，并批量补齐当前用户的点赞状态。
+     *
+     * @param mine 是否只查询当前用户发布的帖子
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页条数
+     * @return 按创建时间倒序的帖子分页结果
+     */
     @Override
     public PageResult<PostResponse> postList(boolean mine, int pageNum, int pageSize) {
         Long userId = UserContext.getUserId();
@@ -163,7 +211,13 @@ public class PostServiceImpl implements PostService {
         return new PageResult<>(page.getTotal(), records);
     }
 
-    // 帖子评论列表（含回复，按时间升序）
+    /**
+     * 查询指定帖子的评论及回复，按评论 ID 升序返回。
+     *
+     * @param postId 帖子 ID
+     * @return 带作者、被回复者和点赞信息的评论列表
+     * @throws BusinessException 帖子不存在时返回 404
+     */
     @Override
     public List<CommentResponse> commentList(Long postId) {
         // 校验帖子是否存在
@@ -178,7 +232,12 @@ public class PostServiceImpl implements PostService {
         return comments.stream().map(this::toCommentResponse).toList();
     }
 
-    // 删除帖子
+    /**
+     * 在同一事务中删除本人帖子的评论点赞、评论、帖子点赞和帖子本体。
+     *
+     * @param id 帖子 ID
+     * @throws IllegalArgumentException 帖子不存在或不属于当前用户时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deletePost(Long id) {
@@ -217,7 +276,13 @@ public class PostServiceImpl implements PostService {
         log.info("删除帖子成功：postId={}, userId={}", id, userId);
     }
 
-    // 点赞或取消点赞
+    /**
+     * 切换当前用户对评论的点赞状态，唯一索引用于兜底并发重复插入。
+     *
+     * @param commentId 评论 ID
+     * @return 实时统计的评论点赞数及切换后的点赞状态
+     * @throws BusinessException 评论不存在时返回 404
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public LikeResult toggleCommentLike(Long commentId) {
@@ -253,7 +318,15 @@ public class PostServiceImpl implements PostService {
         }
     }
 
-    // 回复评论
+    /**
+     * 回复顶层评论或楼中楼回复，并原子增加所属帖子的评论数。
+     *
+     * @param commentId 被回复的评论 ID
+     * @param request 回复内容与图片，至少一项非空
+     * @return 新回复的完整展示信息
+     * @throws IllegalArgumentException 回复内容和图片均为空时抛出
+     * @throws BusinessException 被回复评论不存在时返回 404
+     */
     @Override
     public CommentResponse replyComment(Long commentId, CommentRequest request) {
         Long userId = UserContext.getUserId();
@@ -292,7 +365,15 @@ public class PostServiceImpl implements PostService {
         return toCommentResponse(reply);
     }
 
-    // 点赞或取消点赞帖子
+    /**
+     * 切换当前用户对帖子的点赞状态，并以原子 SQL 增减帖子冗余点赞数。
+     *
+     * <p>并发插入触发唯一键冲突时按已点赞幂等处理；取消点赞使用 GREATEST 防止计数为负。</p>
+     *
+     * @param postId 帖子 ID
+     * @return 实时统计的帖子点赞数及切换后的点赞状态
+     * @throws BusinessException 帖子不存在时返回 404
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public LikeResult togglePostLike(Long postId) {
@@ -338,7 +419,14 @@ public class PostServiceImpl implements PostService {
 
     }
 
-    // 评论帖子
+    /**
+     * 对存在的帖子发布顶层评论，并原子增加帖子评论计数。
+     *
+     * @param postId 帖子 ID
+     * @param commentRequest 评论正文和图片 URL 列表
+     * @return 新评论的完整展示信息
+     * @throws BusinessException 帖子不存在时返回 404
+     */
     @Override
     public CommentResponse commentApost(Long postId, CommentRequest commentRequest) {
         Long userId = UserContext.getUserId();
@@ -363,7 +451,12 @@ public class PostServiceImpl implements PostService {
 
     }
 
-    // 删除评论
+    /**
+     * 在事务中删除本人评论及其直接回复和点赞，并按实际删除数量回减帖子评论数。
+     *
+     * @param commentId 待删除评论 ID
+     * @throws BusinessException 评论不存在时返回 404；非本人评论也返回 404 以避免越权探测
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void delComment(Long commentId) {

@@ -30,19 +30,28 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class GenerationReconciler {
 
+    /** 超时任务写入 error_message 的固定提示，引导用户重新生成。 */
     private static final String STALE_MESSAGE = "生成超时（任务长时间无进展），请重新生成";
 
-    /** 生成中任务的 Redis 占位 key 前缀——与 GenerationServiceImpl.ACTIVE_KEY_PREFIX 保持一致 */
+    /** 生成中任务的 Redis 占位 key 前缀——与 GenerationServiceImpl.ACTIVE_KEY_PREFIX 保持一致。 */
     private static final String ACTIVE_KEY_PREFIX = "generation:active:";
 
+    /** 生成任务表 Mapper，用于扫描中间态任务并回写 FAILED。 */
     private final GeneratedModelMapper generatedModelMapper;
 
+    /** Redis 客户端，用于检查项目级生成占位是否仍有效。 */
     private final StringRedisTemplate stringRedisTemplate;
 
+    /** 判定任务无进展的阈值（秒），默认 2100 秒，应大于生成占位 TTL。 */
     @Value("${app.generation.reconcile-stale-seconds:2100}")
     private long staleSeconds;
 
-    /** 每 60s 对账一次（启动 10s 后首轮），单次最多处理 100 条 */
+    /**
+     * 定时扫描长时间未更新的 PENDING/PROCESSING 任务，单次最多处理 100 条。
+     *
+     * <p>若项目的 Redis 生成占位仍存在，则视为活跃任务并跳过；
+     * 只有占位已过期的任务才会被置为 FAILED，避免误杀仍在推进的长任务。</p>
+     */
     @Scheduled(fixedDelay = 60_000L, initialDelay = 10_000L)
     public void reconcileStaleTasks() {
         LocalDateTime threshold = LocalDateTime.now().minusSeconds(staleSeconds);
@@ -73,7 +82,9 @@ public class GenerationReconciler {
         log.warn("超时对账完成，本轮置 FAILED 任务数={}", stale.size());
     }
 
-    /** 应用启动就绪后先扫一次：把上次进程遗留的中间态任务收口（不依赖等首轮定时） */
+    /**
+     * 应用启动就绪后立即执行一次对账，收口上次进程遗留的中间态任务。
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void reconcileOnStartup() {
         reconcileStaleTasks();

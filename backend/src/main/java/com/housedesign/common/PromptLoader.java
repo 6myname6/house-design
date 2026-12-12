@@ -33,12 +33,20 @@ public class PromptLoader {
      *
      * @param fileName prompts 目录下的文件名，如 chat-system.md
      * @return 去除首尾空白的提示词全文
+     * @throws IllegalStateException 首次读取时文件缺失、不可读或内容为空则抛出，且不缓存失败结果
      */
     public String load(String fileName) {
         return cache.computeIfAbsent(fileName, this::readFromClasspath);
     }
 
-    /** 真正读文件的兜底逻辑，仅由 load 的缓存未命中分支调用一次 */
+    /**
+     * 从 classpath 读取并去除提示词首尾空白；空内容或读取失败均视为配置错误。
+     * 本方法仅在缓存未命中时由 {@link #load(String)} 调用，失败结果不会进入缓存。
+     *
+     * @param fileName prompts 目录下的提示词文件名
+     * @return 非空的提示词全文
+     * @throws IllegalStateException 文件缺失、不可读或内容为空时抛出
+     */
     private String readFromClasspath(String fileName) {
         ClassPathResource resource = new ClassPathResource(BASE_DIR + fileName);
         try (InputStream in = resource.getInputStream()) {

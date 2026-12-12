@@ -17,26 +17,46 @@ import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * 基于 Spring Mail 的验证码邮件发送实现。
+ *
+ * <p>使用 UTF-8 HTML 模板发送邮件；发件账号缺失或邮件发送异常时转换为业务异常，
+ * 日志仅记录掩码后的收件邮箱，不记录验证码。</p>
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class EmailServiceImpl implements EmailService {
+    /** JavaMail 发送客户端，由 Spring Boot 根据邮件配置自动装配。 */
     private final JavaMailSender mailSender;
 
+    /** 发件人邮箱地址，默认空串；未配置时拒绝发送。 */
     @Value("${spring.mail.username:}")
     private String from;
 
+    /** 邮件中展示的发件人名称。 */
     @Value("${app.email.from-name}")
     private String fromName;
 
-    // 私有方法：
-    // 构造邮箱掩码
+    /**
+     * 构造日志使用的邮箱掩码，例如 zhangsan@qq.com 转为 z***@qq.com。
+     *
+     * @param to 完整收件邮箱地址
+     * @return 仅保留首字符和域名的掩码邮箱
+     */
     private String maskEmail(String to) {
         String maskedEmail;
         maskedEmail = to.charAt(0) + "***" + to.substring(to.indexOf("@"), to.length());
         return maskedEmail;
     }
 
+    /**
+     * 组装并发送注册/登录验证码 HTML 邮件。
+     *
+     * @param target 收件人邮箱
+     * @param code 邮件正文中的明文验证码，仅用于构造邮件，不写入日志
+     * @throws BusinessException 发件账号未配置时返回 503；邮件构造、编码或发送失败时返回 503
+     */
     @Override
     public void send(String target, String code) {
         if (from == null || from.isBlank()) {

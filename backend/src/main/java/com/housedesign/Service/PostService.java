@@ -10,31 +10,87 @@ import com.housedesign.dto.response.PageResult;
 import com.housedesign.dto.response.PostResponse;
 
 /**
- * PostService
+ * 社区帖子、评论与点赞服务。
+ *
+ * <p>资源操作以当前登录用户为归属依据，支持帖子和评论的分页、发布、删除及点赞状态切换，
+ * 并同步维护帖子冗余的点赞数和评论数。</p>
  */
 public interface PostService {
-    // 发布帖子
+    /**
+     * 发布属于当前用户的新帖子。
+     *
+     * @param postRequest 帖子正文和图片 URL 列表
+     * @return 含作者信息、初始计数和点赞状态的新帖子
+     */
     PostResponse postApost(PostRequest postRequest);
 
-    // 帖子列表
+    /**
+     * 分页查询帖子列表。
+     *
+     * @param mine true 时仅查询当前用户发布的帖子，false 时查询全部可见帖子
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页条数
+     * @return 按创建时间倒序排列的帖子分页结果，并附带当前用户点赞状态
+     */
     PageResult<PostResponse> postList(boolean mine, int pageNum, int pageSize);
 
-    // 删除帖子
+    /**
+     * 删除当前用户自己的帖子及其评论、点赞关联数据。
+     *
+     * @param id 帖子 ID
+     */
     void deletePost(Long id);
 
-    // 帖子评论列表（含回复，按时间升序）
+    /**
+     * 查询指定帖子的全部顶层评论和回复。
+     *
+     * @param postId 帖子 ID，帖子必须存在
+     * @return 按评论 ID 升序排列的评论及回复列表，包含作者、被回复者和点赞信息
+     */
     List<CommentResponse> commentList(Long postId);
 
-    // 评论点赞 / 取消点赞（切换）
+    /**
+     * 切换当前用户对一条评论的点赞状态。
+     *
+     * @param commentId 评论 ID
+     * @return 操作后的评论点赞总数和当前是否已点赞
+     */
     LikeResult toggleCommentLike(Long commentId);
 
-    // 回复评论（评论的评论，parent_id 指向被回复评论）
+    /**
+     * 回复指定评论。
+     *
+     * <p>回复统一挂到顶层评论下，parentId 指向顶层评论，replyToUserId 记录实际被回复者；
+     * 评论内容与图片至少填写一项，成功后原子增加帖子评论计数。</p>
+     *
+     * @param commentId 被回复的评论 ID，可以是顶层评论或回复
+     * @param request 回复正文和图片 URL 列表
+     * @return 新创建的回复详情
+     */
     CommentResponse replyComment(Long commentId, CommentRequest request);
 
+    /**
+     * 切换当前用户对帖子的点赞状态，并同步帖子冗余点赞数。
+     *
+     * @param postId 帖子 ID
+     * @return 操作后的帖子点赞总数和当前是否已点赞
+     */
     LikeResult togglePostLike(Long postId);
 
+    /**
+     * 对指定帖子发表顶层评论，并原子增加帖子评论计数。
+     *
+     * @param postId 帖子 ID
+     * @param commentRequest 评论正文和图片 URL 列表
+     * @return 新创建的评论详情
+     */
     CommentResponse commentApost(Long postId, CommentRequest commentRequest);
 
+    /**
+     * 删除当前用户自己的评论及其直接回复、评论点赞，并回减帖子评论计数。
+     *
+     * @param commentId 评论 ID
+     */
     void delComment(Long commentId);
 
 }

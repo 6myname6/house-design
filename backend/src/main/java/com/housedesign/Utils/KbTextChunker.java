@@ -20,7 +20,9 @@ import dev.langchain4j.data.segment.TextSegment;
  * </p>
  */
 public class KbTextChunker {
-    /** 工具类不允许实例化 */
+    /**
+     * 工具类私有构造器，禁止实例化。
+     */
     private KbTextChunker() {
     }
 

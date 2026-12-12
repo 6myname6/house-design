@@ -51,7 +51,10 @@ public class KbIngestReconciler {
     private long staleSeconds;
 
     /**
-     * 定时对账：每 60s 一轮，启动 10s 后首轮。
+     * 定时对账：扫描超过 staleSeconds 未更新的中间态文档，每 60 秒一轮，启动 10 秒后首轮。
+     *
+     * <p>逐条使用带原状态范围的条件更新，仅将仍处于 PENDING/PARSING/INDEXING 的文档置为 FAILED，
+     * 避免覆盖恰好完成并已转为 READY 的文档。</p>
      */
     @Scheduled(fixedDelay = 60_000L, initialDelay = 10_000L)
     public void reconcileStaleTasks() {
@@ -89,8 +92,7 @@ public class KbIngestReconciler {
     }
 
     /**
-     * 应用启动就绪后先扫一次，把上次进程遗留的中间态任务立即收口，
-     * 不必等首轮定时任务。
+     * 应用启动就绪后立即执行一次对账，收口上次进程遗留的中间态文档，无需等待首轮定时任务。
      */
     @EventListener(ApplicationReadyEvent.class)
     public void reconcileOnStartup() {

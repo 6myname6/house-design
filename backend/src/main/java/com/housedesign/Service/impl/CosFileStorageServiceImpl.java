@@ -36,32 +36,41 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class CosFileStorageServiceImpl extends AbstractFileStorageService {
 
+    /**
+     * 创建 COS 存储实现并继承下载大小限制。
+     *
+     * @param maxDownloadBytes 外部图片和知识库文档允许下载的最大字节数
+     */
     public CosFileStorageServiceImpl(
             @Value("${app.storage.max-download-bytes:20971520}") long maxDownloadBytes) {
         super(maxDownloadBytes);
     }
 
-    /** 存储桶所在地域，SDK 据此拼出 https://{bucket}.cos.{region}.myqcloud.com */
+    /** 存储桶所在地域，SDK 据此拼接 COS 访问域名。 */
     @Value("${app.storage.cos.region}")
     private String region;
 
+    /** COS 存储桶名称，上传和删除对象时作为 bucket 参数。 */
     @Value("${app.storage.cos.bucket}")
     private String bucket;
 
+    /** 对象公网访问的基础 URL，通常为存储桶域名或绑定的 CDN 域名。 */
     @Value("${app.storage.cos.public-base-url}")
     private String publicBaseUrl;
 
+    /** 腾讯云 API 密钥 ID，通过环境变量注入，不得写入日志。 */
     @Value("${app.storage.cos.secret-id}")
     private String secretId;
 
+    /** 腾讯云 API 密钥 Key，通过环境变量注入，不得写入日志。 */
     @Value("${app.storage.cos.secret-key}")
     private String secretKey;
 
-    // COSClient 是线程安全的，全应用共用一个实例即可（内部维护 HTTP 连接池，切勿每次上传 new 一个）
+    /** 线程安全的 COS 客户端，全应用共用并复用内部 HTTP 连接池。 */
     private COSClient cosClient;
 
     /**
-     * 启动即建连：密钥没配就直接启动失败，避免等到用户上传时才报错（fail-fast）。
+     * 启动时校验密钥并创建 COS 客户端：密钥缺失会直接导致启动失败，避免上传时才暴露配置问题。
      */
     @PostConstruct
     void init() {
@@ -77,7 +86,9 @@ public class CosFileStorageServiceImpl extends AbstractFileStorageService {
         log.info("COS 存储已启用：region={}, bucket={}", region, bucket);
     }
 
-    /** 容器关闭时释放连接池，否则进程退出前会有一批连接悬挂 */
+    /**
+     * 容器销毁前关闭 COS 客户端并释放 HTTP 连接池。
+     */
     @PreDestroy
     void destroy() {
         if (cosClient != null) {
@@ -86,6 +97,13 @@ public class CosFileStorageServiceImpl extends AbstractFileStorageService {
         }
     }
 
+    /**
+     * 校验图片扩展名并用 UUID 重命名，随后将文件流上传到 COS 的指定目录前缀。
+     *
+     * @param file 待上传的图片文件
+     * @param dir COS 对象 key 的目录前缀
+     * @return 拼接公网基础地址后的图片访问 URL
+     */
     @Override
     public String upload(MultipartFile file, String dir) {
         // 1.校验扩展名 + UUID 重命名（复用基类规则）
@@ -106,6 +124,13 @@ public class CosFileStorageServiceImpl extends AbstractFileStorageService {
         return url;
     }
 
+    /**
+     * 下载外部图片，校验通过后以 UUID 对象名转存到 COS。
+     *
+     * @param url 外部图片临时地址
+     * @param dir COS 对象 key 的目录前缀
+     * @return 转存后的永久公网访问 URL
+     */
     @Override
     public String downloadFromUrl(String url, String dir) {
         // 1.把外部链接（AI 出图的临时地址）下载成字节
@@ -138,6 +163,10 @@ public class CosFileStorageServiceImpl extends AbstractFileStorageService {
      *
      * contentLength 必须显式设置：用 InputStream 上传时 SDK 无法预知长度，
      * 不设置会退化成 chunked 传输，部分场景（大图）容易失败。
+     *
+     * @param storedName 存储对象名，用于推断 Content-Type
+     * @param contentLength 文件字节数
+     * @return 设置了长度、内容类型和长期缓存策略的 COS 对象元数据
      */
     private ObjectMetadata buildMetadata(String storedName, long contentLength) {
         ObjectMetadata metadata = new ObjectMetadata();
@@ -150,11 +179,11 @@ public class CosFileStorageServiceImpl extends AbstractFileStorageService {
     }
 
     /**
-     * (non-Javadoc)
-     * 针对‘知识库文档’上传文件（复用upload）
+     * 校验知识库文档扩展名并用 UUID 重命名，再将原始文档上传到 COS。
      *
-     * @see com.housedesign.Service.FileStorageService#uploadDocument(org.springframework.web.multipart.MultipartFile,
-     *      java.lang.String)
+     * @param file 待上传的知识库文档
+     * @param dir COS 对象 key 的目录前缀
+     * @return 文档的公网访问 URL，供异步入库任务回源下载
      */
     @Override
     public String uploadDocument(MultipartFile file, String dir) {
@@ -176,6 +205,12 @@ public class CosFileStorageServiceImpl extends AbstractFileStorageService {
         return url;
     }
 
+    /**
+     * 从指定公网 URL 下载知识库文档原始字节。
+     *
+     * @param url 文档公网访问地址
+     * @return 下载得到的文档字节数组
+     */
     @Override
     public byte[] downloadDocument(String url) {
         return downloadDocumentBytes(url);

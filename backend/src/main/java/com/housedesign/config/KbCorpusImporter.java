@@ -48,7 +48,7 @@ public class KbCorpusImporter implements ApplicationRunner {
      * 启动后执行导入。单篇失败不影响后续文件，最后打印汇总统计。
      *
      * @param args 启动参数（本类未使用）
-     * @throws Exception 仅在目录遍历等不可恢复场景抛出
+     * @throws Exception 单篇文件读取等未被捕获的异常会向上抛出并中断后续导入；目录遍历失败则记录错误后按空列表结束
      */
     @Override
     public void run(ApplicationArguments args) throws Exception {

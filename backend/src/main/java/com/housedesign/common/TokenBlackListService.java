@@ -16,15 +16,28 @@ import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * JWT 黑名单服务：登出或改密后按令牌 SHA-256 指纹写入 Redis，
+ * 键的有效期与令牌剩余有效期一致；查询 Redis 异常时采用 fail-open 策略放行。
+ */
 @Component
 @Slf4j
 @RequiredArgsConstructor
 public class TokenBlackListService {
+    /** 黑名单 Redis 操作模板 */
     private final StringRedisTemplate stringRedisTemplate;
+    /** JWT 解析器，用于读取令牌过期时间 */
     private final JwtUtil jwtUtil;
+    /** 黑名单键前缀，后接令牌的 SHA-256 十六进制指纹 */
     private static final String KEY_PREFIX = "jwt:blacklist:";
 
-    // 算指纹
+    /**
+     * 计算 JWT 的 SHA-256 指纹，避免把完整令牌作为 Redis 键或写入日志。
+     *
+     * @param token 原始 JWT 字符串
+     * @return 64 位小写十六进制指纹
+     * @throws IllegalStateException 当前 JVM 不支持 SHA-256 算法时抛出
+     */
     public static String sha256Hex(String token) {
         try {
             MessageDigest messageDigest = MessageDigest.getInstance("SHA-256");
@@ -36,6 +49,12 @@ public class TokenBlackListService {
         }
     }
 
+    /**
+     * 拼接令牌对应的 Redis 黑名单键。
+     *
+     * @param token 原始 JWT 字符串
+     * @return 带统一前缀的令牌指纹键
+     */
     private String buildKey(String token) {
         return KEY_PREFIX + sha256Hex(token);
     }

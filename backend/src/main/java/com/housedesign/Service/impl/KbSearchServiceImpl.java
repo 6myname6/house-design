@@ -30,51 +30,59 @@ import com.housedesign.mapper.KbDocumentMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * 知识库搜索服务实现类。
+ *
+ * <p>提供向量召回、关键词召回、RRF 融合排序、rerank 精排及失败后的纯向量降级，
+ * 检索范围限定为当前用户可见且已 READY 的文档。</p>
+ *
+ * @author lzh
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 
-/**
- * 知识库搜索服务实现类
- * 提供知识库文档的搜索功能，包括向量召回、关键词召回、融合排序、rerank等
- * 
- * @author lzh
- */
 public class KbSearchServiceImpl implements KbSearchService {
-    // 默认返回条数
+    /** 请求未指定 topK 时的默认返回条数。 */
     private static final int DEFAULT_TOP_K = 5;
-    // topK上限，
+    /** topK 最大值，避免一次返回过多引用内容。 */
     private static final int MAX_TOP_K = 20;
-    // 预取倍数
+    /** 向量预取数量相对 topK 的倍数。 */
     private static final int PREFETCH_FACTOR = 3;
-    // 单次检索候选上限，防止IN列表很大时，limit拖慢HNSW查询
+    /** 单次检索候选上限，防止 IN 列表过大及 limit 拖慢 HNSW 查询。 */
     private static final int MAX_CANDIDATES = 60;
-    // 返回正文字符的上限，避免整块正文塞给前端/模型
+    /** 返回正文字符上限，避免整块正文发送给前端或对话模型。 */
     private static final int MAX_CONTENT_CHARS = 500;
-    // RRF平滑常数：经验值 60，用来压平头部单条的优势
+    /** RRF 平滑常数，用于压平单路头部结果的分数优势。 */
     private static final int RRF_K = 60;
+    /** 未在请求中指定时使用的向量余弦相似度下限。 */
     @Value("${app.rag.search.min-score}")
     private double defaultMinScore;
-    /* 关键词召回条数 */
+    /** 关键词 FULLTEXT 召回条数。 */
     @Value("${app.rag.search.keyword-top-k}")
     private int keywordTopK;
-    /* 关键词候选余弦下限 */
+    /** 关键词候选需要达到的余弦相似度下限。 */
     @Value("${app.rag.search.keyword-cosine-floor}")
     private double keywordCosineFloor;
-    /** 向量召回条数 */
+    /** 向量召回条数配置，同时参与计算实际预取数量。 */
     @Value("${app.rag.search.vector-top-k}")
     private int vectorTopK;
+    /** 精排结果采纳下限，与余弦分组成双信号拒答条件。 */
     @Value("${app.rag.search.rerank-min-score}")
     private double rerankMinscore;
-    /** 进入RerankCandidate的融合候选条数 */
+    /** 送入 rerank 模型的融合候选条数。 */
     @Value("${app.rag.search.rerank-candidates}")
     private int rerankCandidates;
-    // Rerank开关：关闭时直接走纯向量降级路径
+    /** rerank 开关；关闭或调用失败时走纯向量加余弦阈值的降级路径。 */
     @Value("${app.rag.rerank.enabled}")
     private boolean rerankEnabled;
+    /** pgvector 检索组件，负责查询向量化、ANN 召回和指定分块的余弦分计算。 */
     private final KbVectorSearcher kbVectorSearcher;
+    /** MySQL 分块 Mapper，用于关键词召回、回查有效正文和章节信息。 */
     private final KbChunkMapper kbChunkMapper;
+    /** 文档 Mapper，用于收敛可见检索范围及补充文档标题。 */
     private final KbDocumentMapper kbDocumentMapper;
+    /** 重排模型客户端，用于对融合候选进行精排。 */
     private final KbReranker kbReranker;
 
     /**
@@ -130,20 +138,25 @@ public class KbSearchServiceImpl implements KbSearchService {
     }
 
     /**
-     * 融合候选：同一条 chunk 可能同时出现在两路召回里，RRF 要累加，所以用可变类而不是 record
-     * FusionItem
-     * 
-     * @param chunkId    分块id
-     * @param documentId 文档id
-     * @param cosine     余弦分
-     * @param rrf        RRF累加分
+     * 融合候选：同一条分块可能同时出现在两路召回中，RRF 分数需要累加，因此使用可变类而不是 record。
      */
     private static final class FusionItem {
+        /** 知识库分块 ID，作为融合去重键。 */
         private final Long chunkId;
+        /** 分块所属文档 ID。 */
         private final Long documentId;
-        private double cosine;// 两路里取最大的余弦分
-        private double rrf; // RRF累加分
+        /** 向量与关键词两路候选中的最大余弦分。 */
+        private double cosine;
+        /** 该分块在两路召回中的 RRF 累计得分。 */
+        private double rrf;
 
+        /**
+         * 创建一个融合候选，初始 RRF 分为 0。
+         *
+         * @param chunkId 分块 ID
+         * @param documentId 文档 ID
+         * @param cosine 首次召回得到的余弦分
+         */
         private FusionItem(Long chunkId, Long documentId, double cosine) {
             this.chunkId = chunkId;
             this.cosine = cosine;
@@ -160,8 +173,6 @@ public class KbSearchServiceImpl implements KbSearchService {
      */
     private record RerankOutcome(boolean applied, List<KbSearchHit> hits) {
     }
-
-    /** 私有方法 */
 
     /**
      * 限制TopK的范围

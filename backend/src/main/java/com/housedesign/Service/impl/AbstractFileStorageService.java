@@ -25,13 +25,12 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public abstract class AbstractFileStorageService implements FileStorageService {
 
-    // 白名单：只允许图片扩展名，防止被上传 .js/.html 之类的可执行内容
+    /** 图片扩展名白名单：只允许常见图片，防止上传 .js/.html 等可执行内容。 */
     protected static final Set<String> ALLOWED_EXTENSIONS = Set.of("jpg", "jpeg", "png", "gif", "webp");
-    // 知识库文档白名单：与 Controller 接受的上传类型保持一致，杜绝可执行文件
+    /** 知识库文档扩展名白名单：与 Controller 接受的上传类型一致，杜绝可执行文件。 */
     protected static final Set<String> DOCUMENT_EXTENSIONS = Set.of("pdf", "doc", "docx", "md", "markdown", "txt",
             "html", "htm");
-    // 扩展名 -> MIME：COS 必须手工塞进 ObjectMetadata，
-    // 否则浏览器拿到 application/octet-stream 会把图片当成附件下载而不是直接显示
+    /** 图片扩展名到 MIME 类型的映射：COS 需显式设置，避免浏览器按二进制附件下载图片。 */
     private static final Map<String, String> CONTENT_TYPES = Map.of(
             "jpg", "image/jpeg",
             "jpeg", "image/jpeg",
@@ -39,10 +38,10 @@ public abstract class AbstractFileStorageService implements FileStorageService {
             "gif", "image/gif",
             "webp", "image/webp");
 
-    /** WebClient 解码内存上限：默认只有 256KB，1440x720 JPEG 会触发 DataBufferLimitException */
+    /** WebClient 解码内存上限：默认只有 256KB，1440x720 JPEG 会触发 DataBufferLimitException。 */
     private static final int MAX_IN_MEMORY_BYTES = 20 * 1024 * 1024;
 
-    // 全应用共享一个 WebClient（内部带连接池）；下载地址每次通过 .uri(url) 显式指定
+    /** 全应用共享的 WebClient（内部带连接池）；每次下载通过 URI 参数显式指定地址。 */
     private static final WebClient HTTP = WebClient.builder()
             .exchangeStrategies(ExchangeStrategies.builder()
                     .codecs(configurer -> configurer.defaultCodecs()
@@ -50,9 +49,14 @@ public abstract class AbstractFileStorageService implements FileStorageService {
                     .build())
             .build();
 
-    /** 下载图片字节数上限（codec 20MB 之外的第二道保险，配置外部化，由子类构造传入） */
+    /** 下载内容字节数上限（codec 20MB 之外的第二道保险，配置外部化，由子类构造传入）。 */
     private final long maxDownloadBytes;
 
+    /**
+     * 创建文件存储基类并设置下载字节上限。
+     *
+     * @param maxDownloadBytes 允许下载的最大字节数
+     */
     protected AbstractFileStorageService(long maxDownloadBytes) {
         this.maxDownloadBytes = maxDownloadBytes;
     }
@@ -104,14 +108,19 @@ public abstract class AbstractFileStorageService implements FileStorageService {
      * 三个作用：①防止同名覆盖 ②规避中文/特殊字符乱码 ③杜绝路径穿越（原文件名不参与拼路径）
      *
      * @param originalFileName 原始文件名（可来自上传，也可来自外部 URL 的最后一段）
-     * @return 形如 3f2a...c1.png
+     * @return 形如 3f2a...c1.pdf 的随机文件名，扩展名取决于实际文档类型
      */
     protected String documentBuildStoredName(String originalFileName) {
         String extension = documentRequireAllowedExtension(originalFileName);
         return UUID.randomUUID() + "." + extension;
     }
 
-    /** 按落库文件名推断 Content-Type，未知则退回二进制流 */
+    /**
+     * 按落库文件名推断 Content-Type，未知扩展名退回二进制流。
+     *
+     * @param storedName 存储对象名
+     * @return 对应的 MIME 类型
+     */
     protected String contentTypeOf(String storedName) {
         return CONTENT_TYPES.getOrDefault(getExtension(storedName), "application/octet-stream");
     }
@@ -121,6 +130,10 @@ public abstract class AbstractFileStorageService implements FileStorageService {
      *
      * WebClient.block() 同步等待，调用点都在异步线程池里，不会阻塞 Tomcat 请求线程。
      * 三道防线：①codec 内存上限 20MB ②Content-Type 必须 image/* ③字节数不超过配置上限。
+     *
+     * @param url 外部图片地址
+     * @return 非空且通过类型、大小校验的图片字节
+     * @throws IllegalStateException 网络或 HTTP 失败、内容为空、非图片响应或超过大小上限时抛出
      */
     protected byte[] downloadBytes(String url) {
         ResponseEntity<byte[]> response;
@@ -156,6 +169,16 @@ public abstract class AbstractFileStorageService implements FileStorageService {
         return bytes;
     }
 
+    /**
+     * 同步下载知识库文档字节，供后续文本提取与解析。
+     *
+     * <p>使用 URI 对象避免签名 URL 被二次编码；校验响应非空和字节数上限，
+     * 不要求响应具有图片 Content-Type。下载和阻塞等待最长 60 秒。</p>
+     *
+     * @param url 文档公网下载地址
+     * @return 非空且未超过配置上限的文档原始字节
+     * @throws IllegalStateException HTTP、网络、超时、空内容或大小超限时抛出
+     */
     protected byte[] downloadDocumentBytes(String url) {
         ResponseEntity<byte[]> response;
         try {
@@ -184,7 +207,13 @@ public abstract class AbstractFileStorageService implements FileStorageService {
         return bytes;
     }
 
-    /** 取 URL 路径的最后一段（如 https://x.com/a/b.png -> b.png），供白名单校验使用 */
+    /**
+     * 取 URL 路径的最后一段（如 https://x.com/a/b.png -> b.png），供扩展名白名单校验使用。
+     *
+     * @param url 外部资源 URL
+     * @return URL 路径最后一段文件名
+     * @throws IllegalArgumentException URL 非法或无法取得路径时抛出
+     */
     protected String fileNameFromUrl(String url) {
         try {
             String path = new URI(url).getPath();
@@ -198,7 +227,12 @@ public abstract class AbstractFileStorageService implements FileStorageService {
         }
     }
 
-    // 获取扩展名
+    /**
+     * 获取文件名最后一个点之后的小写扩展名。
+     *
+     * @param fileName 原始文件名或存储对象名
+     * @return 小写扩展名；文件名为空或不含点时返回空字符串
+     */
     private String getExtension(String fileName) {
         if (fileName == null || !fileName.contains(".")) {
             return "";

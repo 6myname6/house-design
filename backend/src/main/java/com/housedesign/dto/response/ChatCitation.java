@@ -11,9 +11,18 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @NoArgsConstructor
 public class ChatCitation {
+    /** 引用来源的知识库文档 ID */
     private Long documentId;
+
+    /** 引用来源的文档标题 */
     private String title;
+
+    /** 引用来源的文档分块 ID */
     private Long chunkId;
+
+    /** 引用分块所属章节标题；未识别到章节时为 null */
     private String heading;
-    private String snippet;// 片段正文
+
+    /** 引用的分块正文片段 */
+    private String snippet;
 }

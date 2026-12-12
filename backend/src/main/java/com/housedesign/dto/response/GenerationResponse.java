@@ -7,6 +7,9 @@ import com.housedesign.entity.GenerationStatus;
 
 import lombok.Data;
 
+/**
+ * AI 生成任务详情响应，包含任务状态、模型产物地址、场景配置及失败原因。
+ */
 @Data
 public class GenerationResponse {
 
@@ -19,22 +22,22 @@ public class GenerationResponse {
     /** 任务状态：PENDING/PROCESSING/SUCCESS/FAILED（枚举序列化为枚举名） */
     private GenerationStatus status;
 
-    /** 实际使用的 AI 提供方（mock / bailian） */
+    /** 实际使用的 AI 提供方标识（如 mock / bailian） */
     private String provider;
 
-    /** 3D 模型（glb/gltf）URL，mock 模式为空 */
+    /** 3D 模型（glb/gltf）URL；未生成 3D 模型时为空 */
     private String modelUrl;
 
-    /** 预览缩略图 URL */
+    /** 预览缩略图 URL；未生成时为空 */
     private String previewImageUrl;
 
-    /** 首张全景/效果图 URL（智谱模式填充） */
+    /** 首屏房间的全景/效果图 URL；未生成时为空 */
     private String panoramaUrl;
 
-    /** 3D 场景描述 JSON 字符串（前端按 type 渲染） */
+    /** 场景配置 JSON 字符串（如 photo-tour v2，前端按 type 渲染）；未生成时为空 */
     private String sceneConfig;
 
-    /** 失败原因（429/额度/Key 错误等） */
+    /** 任务失败原因（如限流、额度或 Key 错误）；仅失败时有值 */
     private String errorMessage;
 
     /** 创建时间 */

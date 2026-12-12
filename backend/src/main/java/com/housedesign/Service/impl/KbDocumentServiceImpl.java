@@ -40,8 +40,8 @@ import lombok.extern.slf4j.Slf4j;
  * 知识库文档管理实现。
  *
  * <p>
- * 只负责「建记录 + 查状态」，不碰解析、切块与向量化：
- * 那三步由异步入库链路推进，避免占住 HTTP 请求线程。
+ * 负责文档或文本录入、状态查询、重建索引与删除；解析、切块与向量化由异步入库链路推进，
+ * 避免耗时的外部调用长期占用 HTTP 请求线程。
  * </p>
  */
 @Slf4j
@@ -56,23 +56,35 @@ public class KbDocumentServiceImpl implements KbDocumentService {
     private static final List<KbDocumentStatus> INGESTING_STATUSES = List.of(
             KbDocumentStatus.PENDING, KbDocumentStatus.PARSING, KbDocumentStatus.INDEXING);
 
+    /** 文档元数据 Mapper，负责创建、查询、状态 CAS 和删除。 */
     private final KbDocumentMapper kbDocumentMapper;
-    /** 入库编排服务：文档创建事务提交后触发异步解析/切块/向量化 */
+    /** 入库编排服务：文档创建事务提交后触发异步解析/切块/向量化。 */
     private final KbIngestService kbIngestService;
+    /** 文件存储服务，负责 FILE 来源文档上传并提供后续回源地址。 */
     private final FileStorageService fileStorageService;
-    /** 分块表：删除文档时同步清理正文 */
+    /** 分块表：删除文档时同步清理正文。 */
     private final KbChunkMapper kbChunkMapper;
     /** 向量库：删除文档时同步清理 PG 向量 */
     private final KbVectorStore kbVectorStore;
 
     // ==================== 私有方法 ====================
 
-    // 判空
+    /**
+     * 判断字符串是否为 null 或仅包含空白字符。
+     *
+     * @param value 待判断字符串
+     * @return 为 null 或空白时返回 true
+     */
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
     }
 
-    // 计算哈希：SHA-256 转 64 位小写十六进制，作为文档内容指纹
+    /**
+     * 计算文档内容的 SHA-256 指纹，并转换为 64 位小写十六进制字符串。
+     *
+     * @param bytes 文档原始字节或文本 UTF-8 字节
+     * @return 内容哈希值
+     */
     private String sha256Hex(byte[] bytes) {
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(bytes);
@@ -86,7 +98,15 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         }
     }
 
-    // 查重：只看当前用户可见范围，别人的私有文档不算重复；失败态不阻塞重传
+    /**
+     * 在当前用户可见范围内检查相同内容指纹的有效文档是否已存在。
+     *
+     * <p>他人的私有文档不参与查重，FAILED 文档也不阻塞重新上传。</p>
+     *
+     * @param checksum 文档内容 SHA-256 指纹
+     * @param userId 当前用户 ID
+     * @throws BusinessException 存在内容相同且非 FAILED 的可见文档时返回 409
+     */
     private void assertNotDuplicate(String checksum, Long userId) {
         Long dup = kbDocumentMapper.selectCount(
                 new LambdaQueryWrapper<KbDocument>()
@@ -100,7 +120,13 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         }
     }
 
-    // 文档权限转换
+    /**
+     * 将可见性参数转换为枚举，空白时默认 PUBLIC。
+     *
+     * @param visibility 前端传入的 PUBLIC/PRIVATE，忽略首尾空白和大小写
+     * @return 文档可见性枚举
+     * @throws BusinessException 参数不是支持的可见性值时返回 400
+     */
     private KbVisibility parseVisibility(String visibility) {
         if (isBlank(visibility)) {
             return KbVisibility.PUBLIC;
@@ -112,7 +138,13 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         }
     }
 
-    // 列表状态过滤参数转换
+    /**
+     * 将列表查询的状态过滤参数转换为文档状态枚举。
+     *
+     * @param status 状态字符串，忽略首尾空白和大小写
+     * @return 文档处理状态
+     * @throws BusinessException 状态值不受支持时返回 400
+     */
     private KbDocumentStatus parseStatus(String status) {
         try {
             return KbDocumentStatus.valueOf(status.trim().toUpperCase());
@@ -121,6 +153,12 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         }
     }
 
+    /**
+     * 提取文件名的小写扩展名，供文档解析器选择解析方式。
+     *
+     * @param fileName 原始文件名
+     * @return 不含点的小写扩展名；文件名为空、无点或以点结尾时返回 null
+     */
     private String extOf(String fileName) {
         if (isBlank(fileName)) {
             return null;
@@ -129,6 +167,12 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         return (dot < 0 || dot == fileName.length() - 1) ? null : fileName.substring(dot + 1).toLowerCase();
     }
 
+    /**
+     * 去掉文件名最后一个扩展名，用于生成默认文档标题。
+     *
+     * @param fileName 原始文件名
+     * @return 不含扩展名的文件名；文件名为空时返回 null，点位于首位或无扩展名时返回原名
+     */
     private String stripExt(String fileName) {
         if (isBlank(fileName)) {
             return null;
@@ -147,6 +191,7 @@ public class KbDocumentServiceImpl implements KbDocumentService {
      *
      * @param id 文档 ID
      * @return 已通过权限校验的文档实体
+     * @throws BusinessException 文档不存在或他人所有时返回 404；系统内置文档返回 403
      */
     private KbDocument loadManageable(Long id) {
         Long userId = UserContext.getUserId();
@@ -168,6 +213,7 @@ public class KbDocumentServiceImpl implements KbDocumentService {
      * 拒绝在入库中间态执行重建或删除：任务仍在跑，此时清数据会留下孤儿分块/向量。
      *
      * @param doc 文档实体
+     * @throws BusinessException 文档处于 PENDING/PARSING/INDEXING 时返回 409
      */
     private void assertNotIngesting(KbDocument doc) {
         if (INGESTING_STATUSES.contains(doc.getStatus())) {
@@ -175,7 +221,12 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         }
     }
 
-    // 实体转响应体：刻意不返回 checksum 与 ossUrl，前端无使用场景
+    /**
+     * 将文档实体转换为响应体；刻意不返回 checksum 与 ossUrl 等内部字段。
+     *
+     * @param doc 文档实体
+     * @return 前端所需的文档状态、版本、分块数和错误信息
+     */
     private KbDocumentResponse toResponse(KbDocument doc) {
         KbDocumentResponse response = new KbDocumentResponse();
         response.setId(doc.getId());
@@ -193,6 +244,20 @@ public class KbDocumentServiceImpl implements KbDocumentService {
 
     // ==================== 接口实现 ====================
 
+    /**
+     * 校验单一录入方式、文件大小和内容哈希，上传 FILE 文档并创建 PENDING 元数据。
+     *
+     * <p>方法处于 Spring 事务中；异步入库任务通过事务同步回调在提交后投递，避免工作线程查不到记录。
+     * 文件上传属于外部 COS IO，不随 MySQL 事务回滚。</p>
+     *
+     * @param file 上传文件，与 text 二选一
+     * @param text 直接录入文本，与 file 二选一
+     * @param title 可选标题，空白时按文件名或默认名称生成
+     * @param visibility 可见性，空白默认 PUBLIC
+     * @return 新文档 ID 和 PENDING 状态
+     * @throws BusinessException 录入方式、文件大小、内容为空或可见性不合法时返回 400；
+     *         内容重复时返回 409；读取上传文件失败时返回 500
+     */
     @Override
     @Transactional
     public KbDocumentCreateResponse createKbDocument(MultipartFile file, String text, String title, String visibility) {
@@ -273,6 +338,7 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         // CAS 领取会返回 0，文档永远停在 PENDING
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
+                    /** 在文档元数据事务提交后投递异步入库任务，避免读取不到未提交记录。 */
                     public void afterCommit() {
                         kbIngestService.submit(doc.getId());
                     }
@@ -283,6 +349,13 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         return new KbDocumentCreateResponse(doc.getId(), doc.getStatus());
     }
 
+    /**
+     * 查询公开或当前用户自己的私有文档详情。
+     *
+     * @param id 文档 ID
+     * @return 文档详情
+     * @throws BusinessException 文档不存在，或私有文档不属于当前用户时返回 404
+     */
     @Override
     public KbDocumentResponse getKbDetail(Long id) {
         Long userId = UserContext.getUserId();
@@ -297,6 +370,15 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         return toResponse(doc);
     }
 
+    /**
+     * 分页查询公开文档和当前用户自己的文档，可按状态过滤并按 ID 倒序排列。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页条数
+     * @param status 可选状态过滤值，空白表示不过滤
+     * @return 当前页文档响应及总数
+     * @throws BusinessException status 非空白但不是合法状态时返回 400
+     */
     @Override
     public PageResult<KbDocumentResponse> getKbList(int pageNum, int pageSize, String status) {
         Long userId = UserContext.getUserId();
@@ -317,6 +399,14 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         return new PageResult<>(result.getTotal(), records);
     }
 
+    /**
+     * 校验管理权限和状态后，以版本号 CAS 将文档重新置为 PENDING，并在事务提交后投递入库任务。
+     *
+     * @param id 文档 ID
+     * @return 重新查询得到的文档状态和版本信息
+     * @throws BusinessException 无权操作、处于入库中间态时抛出对应业务异常；
+     *         版本或状态已被并发修改导致 CAS 失败时返回 409
+     */
     @Override
     @Transactional
     public KbDocumentResponse reindexKbDocument(Long id) {
@@ -343,6 +433,7 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         // 与创建一致：等事务提交后再投递，否则异步线程可能查不到新版本号
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
+                    /** 在版本和状态更新提交后触发重建任务，确保异步线程读取到新版本。 */
                     public void afterCommit() {
                         kbIngestService.submit(id);
                     }
@@ -351,6 +442,15 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         return toResponse(kbDocumentMapper.selectById(id));
     }
 
+    /**
+     * 删除本人可管理且未在入库中的文档，依次清理 PG 向量、MySQL 分块和文档元数据。
+     *
+     * <p>向量库与 MySQL 不在同一事务中，本方法的 Spring 事务只覆盖 MySQL 操作；
+     * 先删除向量可避免检索侧继续命中已计划删除的索引。</p>
+     *
+     * @param id 文档 ID
+     * @throws BusinessException 文档不存在、非本人所有、系统内置或正在入库时抛出对应业务异常
+     */
     @Override
     @Transactional
     public void deleteKbDocument(Long id) {

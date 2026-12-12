@@ -13,10 +13,12 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @NoArgsConstructor
 public class AiChatMemoryResponse {
-    // 会话标识
+    /** 本轮对话所属的会话标识，用于后续追问 */
     private String conversationId;
-    // AI回复
+
+    /** AI 生成的回答正文 */
     private String answer;
-    // 本次回答引用的知识库分块；未命中时为空数组
+
+    /** 本次回答引用的知识库分块；未命中时为空数组 */
     private List<ChatCitation> citations;
 }

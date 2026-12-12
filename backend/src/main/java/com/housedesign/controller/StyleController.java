@@ -20,6 +20,11 @@ import com.housedesign.entity.DesignStyle;
 @RequestMapping("/api/styles")
 public class StyleController {
 
+    /**
+     * 返回 {@link DesignStyle} 枚举中维护的全部可选设计风格。
+     *
+     * @return 设计风格列表，按枚举声明顺序排列
+     */
     @GetMapping
     public Result<List<DesignStyle>> list() {
         return Result.success(Arrays.asList(DesignStyle.values()));

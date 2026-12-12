@@ -34,37 +34,60 @@ import com.housedesign.dto.response.KbSearchResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * AI 对话服务实现，支持文本、图文混合及纯图片输入。
+ *
+ * <p>会话记忆按“用户 ID:会话 ID”存入 Redis，系统提示词和知识库参考资料在每次请求时单独拼装。
+ * 本轮用户消息和 AI 回复只在模型调用成功后写回；知识库检索异常会降级为普通对话。</p>
+ */
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class AiChatServiceImpl implements AiChatService {
 
-    // 系统提示词外置在 prompts/chat-system.md（角色设定 / 输入输出要求 / 安全约束），由 PromptLoader 读一次后常驻内存
+    /** 对话系统提示词文件，包含角色设定、输入输出要求和安全约束，由 PromptLoader 缓存。 */
     private static final String SYSTEM_PROMPT_FILE = "chat-system.md";
 
-    // 会话窗口：Redis 中最多保留 30 条对话消息（USER/AI 各算一条，约 15 轮），超出从最旧移除
+    /** Redis 会话最多保留的 USER/AI 消息条数，超出时从最旧消息裁剪。 */
     private static final int MAX_HISTORY = 30;
 
-    // 纯图场景的默认提问
+    /** 纯图片且没有文字问题时使用的默认提问。 */
     private static final String IMAGE_ONLY_QUESTION = "请解释这张图";
 
+    /** 会话 ID 白名单正则：只接受标准 UUID，防止非法标识进入 Redis key。 */
     private static final Pattern UUID_PATTERN = Pattern.compile(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
+    /** 同步对话模型客户端。 */
     private final ChatModel chatModel;
+    /** Redis 聊天记忆存储，负责按 memoryId 读取和覆盖消息列表。 */
     private final RedisChatMemoryStore redisChatMemoryStore;
+    /** 知识库检索服务，为文本问题生成参考上下文和引用。 */
     private final KbSearchService kbSearchService;
+    /** 外置提示词加载器。 */
     private final PromptLoader promptLoader;
 
     /**
-     * 一次检索的两份产物：context注入模型，citations返回前端
-     * Knowledge
+     * 一次知识库检索的两份产物：context 注入模型，citations 返回前端。
+     *
+     * @param context 带 [S1] 等编号的知识库上下文；无命中时不创建该对象
+     * @param citations 与上下文编号顺序一致的前端引用列表
      */
     private record Knowledge(String context, List<ChatCitation> citations) {
     }
 
-    // 统一对话入口：纯文本 / 图文 / 纯图三场景一条路径
-    // 核心契约：模型调用成功之前不写任何消息——失败零污染，前端重试幂等（2026-10-18 重构，替代 @AiService 自动记忆）
+    /**
+     * 执行一轮 AI 对话：校验会话、读取历史、检索知识库、拼装多模态请求并调用模型。
+     *
+     * <p>模型成功返回后才把本轮用户消息和 AI 回复追加、裁剪并写回 Redis，同时滑动续期；
+     * 调用失败时不修改历史，便于前端安全重试。纯图片提问不进行知识库检索。</p>
+     *
+     * @param conversationId 会话 ID，空值时生成 UUID，非空时必须匹配 UUID 正则
+     * @param question 用户文本问题，空白时按纯图默认提问处理
+     * @param imageContents 图片内容列表，可为 null 或空
+     * @return 实际使用的会话 ID、AI 回复和知识库引用
+     * @throws BusinessException 会话 ID 非法时返回 400；模型限流、超时或服务端异常时返回 503
+     */
     @Override
     public AiChatMemoryResponse chat(String conversationId, String question, List<ImageContent> imageContents) {
         Long userId = UserContext.getUserId();
@@ -115,7 +138,13 @@ public class AiChatServiceImpl implements AiChatService {
         return new AiChatMemoryResponse(conversationId, answer, knowledge == null ? List.of() : knowledge.citations());
     }
 
-    /** 文本/多模态统一构造 UserMessage；必须用 List<Content> 重载（String 重载会把首参当用户名） */
+    /**
+     * 统一构造文本或多模态 UserMessage；有图片时使用 List&lt;Content&gt; 重载。
+     *
+     * @param safeQuestion 已清洗并包裹用户输入边界标记的问题文本
+     * @param imageContents 图片内容列表，为空时只发送文本
+     * @return LangChain4j 用户消息
+     */
     private UserMessage buildUserMessage(String safeQuestion, List<ImageContent> imageContents) {
         if (imageContents == null || imageContents.isEmpty()) {
             return UserMessage.from(safeQuestion);
@@ -126,7 +155,12 @@ public class AiChatServiceImpl implements AiChatService {
         return UserMessage.from(contents);
     }
 
-    /** 窗口裁剪：保留最近 MAX_HISTORY 条，拷贝返回避免 subList 视图与后续 add 冲突 */
+    /**
+     * 裁剪会话历史，仅保留最近 MAX_HISTORY 条消息。
+     *
+     * @param messages 原始消息列表
+     * @return 未超限时返回原列表；超限时返回最近消息的独立副本，避免 subList 视图与后续写入冲突
+     */
     private List<ChatMessage> trimToWindow(List<ChatMessage> messages) {
         if (messages.size() <= MAX_HISTORY) {
             return messages;
@@ -138,7 +172,7 @@ public class AiChatServiceImpl implements AiChatService {
      * 检索知识库拼成[s1][s2]上下文；无命中或检索异常返回null，不影响主对话
      * 
      * @param question 用户原始问题
-     * @return 上下文与引用；无命中或检索异常返回null，不影响主对话
+     * @return 上下文与引用；无命中或检索异常返回 null，不影响主对话
      */
     private Knowledge buildKnowledgeContext(String question) {
         try {

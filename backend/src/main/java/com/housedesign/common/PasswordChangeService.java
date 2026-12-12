@@ -27,32 +27,53 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 @RequiredArgsConstructor
 public class PasswordChangeService {
+    /** 改密验证码键前缀，实际键还包含渠道和用户 ID */
     private static final String CODE_KEY_PREFIX = "pwd:code:";
+    /** 改密验证码重发间隔占位键前缀 */
     private static final String LIMIT_KEY_PREFIX = "pwd:limit:";
+    /** 每用户改密发码日计数键前缀 */
     private static final String DAILY_KEY_PREFIX = "pwd:daily:";
+    /** 每用户改密验证码错误次数键前缀 */
     private static final String FAIL_KEY_PREFIX = "pwd:fail:";
 
+    /** 改密验证码有效期（秒），默认 300 */
     @Value("${app.password-change.code-ttl-seconds:300}")
     private long codeTtlSeconds;
 
+    /** 同一用户两次发码的最小间隔（秒），默认 60 */
     @Value("${app.password-change.resend-interval-seconds:60}")
     private long resendIntervalSeconds;
 
+    /** 每用户在统计窗口内允许的改密发码总数，默认 10 */
     @Value("${app.password-change.daily-limit:10}")
     private int dailyLimit;
 
+    /** 改密发码日计数窗口（秒），默认 86400 */
     @Value("${app.password-change.daily-window-seconds:86400}")
     private long dailyWindowSeconds;
 
+    /** 验证码、发送间隔和计数的 Redis 操作模板 */
     private final StringRedisTemplate stringRedisTemplate;
+    /** 提供带首次过期时间的原子发码计数 */
     private final RedisAtomicCounter redisAtomicCounter;
+    /** 改密验证码错误次数限制器 */
     private final LoginRateLimiter loginRateLimiter;
+    /** 按当前用户 ID 查询并更新账号 */
     private final UserMapper userMapper;
+    /** 新密码 BCrypt 哈希编码器 */
     private final BCryptPasswordEncoder passwordEncoder;
+    /** 邮件验证码发送服务 */
     private final EmailService emailService;
+    /** 改密成功后拉黑当前 JWT 的服务 */
     private final TokenBlackListService tokenBlackListService;
 
-    /** 发送修改密码验证码；channel 固定 email，收件地址由后端按当前登录用户查库决定 */
+    /**
+     * 向当前登录用户已绑定的邮箱发送改密验证码。
+     * 依次校验用户与邮箱、60 秒重发间隔和每日数量；发送失败会释放重发占位但不回滚日计数。
+     *
+     * @param channel 验证码渠道，用于隔离 Redis 键；当前业务固定为 email
+     * @throws BusinessException 用户不存在、未绑定邮箱、发送过频或达到日限时抛出
+     */
     public void sendChangeCode(String channel) {
         Long userId = UserContext.getUserId();
         User user = userMapper.selectById(userId);
@@ -97,9 +118,14 @@ public class PasswordChangeService {
     }
 
     /**
-     * 校验验证码并修改密码；成功后把当前 token 拉黑，强制重新登录。
-     * 
+     * 校验验证码并修改密码；成功后删除验证码和错误计数，并把当前 token 拉黑。
+     * 验证码错误会累计失败次数且保留原验证码，达到上限后由限流器拒绝继续尝试。
+     *
+     * @param channel 验证码渠道，必须与发码时一致
+     * @param inputCode 用户提交的六位验证码
+     * @param newPassword 新密码原文，经 BCrypt 哈希后写入数据库，本方法不记录其内容
      * @param rawToken 原始 JWT（不含 Bearer 前缀），由 Controller 从请求头截取传入
+     * @throws BusinessException 已锁定、验证码错误或过期、用户不存在时抛出
      */
     public void changePassword(String channel, String inputCode, String newPassword, String rawToken) {
         Long userId = UserContext.getUserId();

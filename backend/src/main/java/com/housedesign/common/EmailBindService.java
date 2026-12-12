@@ -27,30 +27,50 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 @RequiredArgsConstructor
 public class EmailBindService {
+    /** 邮箱绑定验证码键前缀，后接当前用户 ID */
     private static final String CODE_KEY_PREFIX = "bind:email:code:";
+    /** 邮箱绑定验证码重发间隔占位键前缀 */
     private static final String LIMIT_KEY_PREFIX = "bind:email:limit:";
+    /** 每用户绑定邮箱发码日计数键前缀 */
     private static final String DAILY_KEY_PREFIX = "bind:email:daily:";
+    /** 每用户绑定邮箱验证码错误次数键前缀 */
     private static final String FAIL_KEY_PREFIX = "bind:email:fail:";
 
+    /** 绑定验证码有效期（秒），默认 300 */
     @Value("${app.email-bind.code-ttl-seconds:300}")
     private long codeTtlSeconds;
 
+    /** 同一用户两次发码的最小间隔（秒），默认 60 */
     @Value("${app.email-bind.resend-interval-seconds:60}")
     private long resendIntervalSeconds;
 
+    /** 每用户在统计窗口内允许的绑定发码总数，默认 10 */
     @Value("${app.email-bind.daily-limit:10}")
     private int dailyLimit;
 
+    /** 绑定邮箱发码日计数窗口（秒），默认 86400 */
     @Value("${app.email-bind.daily-window-seconds:86400}")
     private long dailyWindowSeconds;
 
+    /** 验证码、发送间隔和错误计数的 Redis 操作模板 */
     private final StringRedisTemplate stringRedisTemplate;
+    /** 提供带首次过期时间的原子发码计数 */
     private final RedisAtomicCounter redisAtomicCounter;
+    /** 绑定验证码错误次数限制器 */
     private final LoginRateLimiter loginRateLimiter;
+    /** 检查邮箱占用并更新当前用户资料 */
     private final UserMapper userMapper;
+    /** 新邮箱验证码发送服务 */
     private final EmailService emailService;
 
-    /** 发送绑定邮箱验证码；email 必须未被任何账号占用 */
+    /**
+     * 向待绑定的新邮箱发送验证码。
+     * 发码前校验邮箱未被任何账号占用，并执行重发间隔和每日数量限制；
+     * 发送异常时释放重发占位，日计数不回滚。
+     *
+     * @param email 待绑定的新邮箱地址
+     * @throws BusinessException 邮箱已占用、发送过频或达到日限时抛出
+     */
     public void sendBindCode(String email) {
         Long userId = UserContext.getUserId();
 
@@ -86,7 +106,16 @@ public class EmailBindService {
         }
     }
 
-    /** 校验验证码并完成绑定/换绑，返回提示语（绑定成功/更换成功） */
+    /**
+     * 校验当前用户的新邮箱验证码并完成绑定或换绑。
+     * 提交时再次检查邮箱占用，数据库唯一索引兜底并发冲突；
+     * 成功后删除一次性验证码并清除错误计数。
+     *
+     * @param email 与发码阶段一致的待绑定邮箱
+     * @param inputCode 用户提交的验证码
+     * @return 原邮箱为空时返回“邮箱绑定成功”，否则返回“邮箱更换成功”
+     * @throws BusinessException 已锁定、验证码错误、邮箱被占用、用户不存在或并发冲突时抛出
+     */
     public String bindEmail(String email, String inputCode) {
         Long userId = UserContext.getUserId();
         String failKey = FAIL_KEY_PREFIX + userId;

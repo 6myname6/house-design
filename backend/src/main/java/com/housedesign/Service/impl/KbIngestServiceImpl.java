@@ -38,8 +38,8 @@ import lombok.extern.slf4j.Slf4j;
  * 知识库入库编排实现（状态机 + 分块 + 向量化）。
  *
  * <p>
- * 状态流转：PENDING → PARSING → READY / FAILED。
- * 枚举里的 INDEXING 预留给“分块+向量化”拆成独立阶段时使用，当前一并通过。
+ * 状态流转：PENDING → PARSING → INDEXING → READY / FAILED。
+ * PARSING 阶段提取原文并切块，INDEXING 阶段执行向量化与双库写入。
  * </p>
  *
  * <p>
@@ -62,8 +62,9 @@ public class KbIngestServiceImpl implements KbIngestService {
     private final KbVectorStore kbVectorStore;
     /** 百炼 text-embedding-v3 客户端 */
     private final EmbeddingModel embeddingModel;
-    // 文档解析器
+    /** 文档文本提取器，按扩展名解析 PDF、Office、HTML 等原始文件。 */
     private final KbTextExtractor kbTextExtractor;
+    /** 文件存储服务，用于按 COS URL 回源下载 FILE 类型文档。 */
     private final FileStorageService fileStorageService;
 
     /** 单块最大字符数（app.rag.chunk.max-chars） */

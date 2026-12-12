@@ -28,7 +28,7 @@ public interface KbChunkMapper extends BaseMapper<KbChunk> {
          * 调用方需自行控制单批数量（建议 ≤200 块），避免 SQL 过长。
          * </p>
          *
-         * @param chunks 待插入分块，不可为空
+         * @param chunks 待插入分块列表，不可为空；SQL 中通过 {@code @Param("list")} 引用
          * @return 实际插入行数
          */
         @Insert("<script>" +
@@ -46,10 +46,10 @@ public interface KbChunkMapper extends BaseMapper<KbChunk> {
         /**
          * 关键词召回：走ngram FULLTEXT，按相关度倒序；只取id/document_id ，正文后续批量回查
          * 
-         * @param query       搜索关键词
-         * @param documentIds 限定文档范围
-         * @param limit       返回结果数量
-         * @return 候选文档列表
+         * @param query       搜索关键词，同时用于全文匹配与相关度排序
+         * @param documentIds 允许检索的文档 ID 范围，对应 SQL 参数 documentIds
+         * @param limit       最多返回的分块数量
+         * @return 命中的候选分块列表，仅填充 id、documentId，正文需另行批量查询
          */
         @Select("<script> " +
                         "select id,document_id from t_kb_chunk " +

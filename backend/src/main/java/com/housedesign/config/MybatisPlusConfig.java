@@ -6,10 +6,17 @@ import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerIntercept
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-// 配置MybatisPlus分页插件
+/**
+ * MyBatis-Plus 配置：注册 MySQL 分页内部拦截器并限制单页最大条数。
+ */
 @Configuration
 public class MybatisPlusConfig {
 
+    /**
+     * 创建 MyBatis-Plus 拦截器链，启用 MySQL 方言分页且单页最多返回 50 条。
+     *
+     * @return 已加入分页拦截器的 MyBatis-Plus 拦截器
+     */
     @Bean
 
     public MybatisPlusInterceptor mybatisPlusInterceptor() {

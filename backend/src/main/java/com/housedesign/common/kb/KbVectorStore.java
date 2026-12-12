@@ -38,6 +38,8 @@ public class KbVectorStore {
      * @param chunks     分块列表（必须已带自增 id）
      * @param embeddings 与 chunks 顺序一致的向量列表
      * @param model      生成向量的模型名，写入 varchar(64) 列
+     * @throws IllegalArgumentException model 为 null 或超过 64 个字符时在执行 SQL 前抛出
+     * @throws org.springframework.dao.DataAccessException 删除或插入向量失败时由 JDBC 层抛出
      */
     public void replace(Long documentId, int version, List<KbChunk> chunks,
             List<Embedding> embeddings, String model) {

@@ -13,13 +13,23 @@ import com.housedesign.mapper.UserMapper;
 import cn.hutool.core.util.StrUtil;
 import lombok.RequiredArgsConstructor;
 
+/**
+ * 当前用户个人资料查询与更新实现。
+ *
+ * <p>用户 ID 始终取自登录上下文，不接受前端传入；响应中的邮箱只返回掩码形式。</p>
+ */
 @Service
 @RequiredArgsConstructor
 public class PersonalServiceImpl implements PersonalService {
+    /** 用户表 Mapper，用于读取和更新当前登录用户。 */
     private final UserMapper userMapper;
 
+    /**
+     * 查询登录上下文中当前用户的个人资料。
+     *
+     * @return 用户 ID、用户名、昵称、头像和掩码邮箱
+     */
     @Override
-    // 根据id查询个人信息
     public PersonalDataResponse searchById() {
         // 1.当前用户 ID 由 JwtInterceptor 解析 token 后放入，无需传参
         Long userId = UserContext.getUserId();
@@ -28,6 +38,13 @@ public class PersonalServiceImpl implements PersonalService {
         return toResponse(user);
     }
 
+    /**
+     * 更新当前用户的非空头像或昵称，并回显最新资料。
+     *
+     * @param updateRequest 头像 URL 和昵称；两者不能同时为空白
+     * @return 更新后的个人资料
+     * @throws BusinessException 没有可更新字段时返回 400
+     */
     @Override
     public PersonalDataResponse updatePersonalData(UpdateRequest updateRequest) {
         // 1.当前用户 ID 由 JwtInterceptor 解析 token 后放入，无需传参
@@ -53,7 +70,12 @@ public class PersonalServiceImpl implements PersonalService {
         return toResponse(user);
     }
 
-    // 实体 → 响应 DTO（含邮箱掩码，供前端判断可用的改密验证通道）
+    /**
+     * 将用户实体转换为个人资料响应 DTO，并生成邮箱掩码。
+     *
+     * @param user 用户实体
+     * @return 不包含密码和完整邮箱的个人资料响应
+     */
     private PersonalDataResponse toResponse(User user) {
         PersonalDataResponse personalData = new PersonalDataResponse();
         personalData.setId(user.getId());
@@ -64,7 +86,12 @@ public class PersonalServiceImpl implements PersonalService {
         return personalData;
     }
 
-    // zhangsan@qq.com → z***@qq.com；为空返回 null
+    /**
+     * 生成邮箱掩码，例如 zhangsan@qq.com 转为 z***@qq.com。
+     *
+     * @param email 完整邮箱地址
+     * @return 掩码邮箱；邮箱为空或缺少有效 @ 前缀时返回 null
+     */
     private String maskEmail(String email) {
         if (StrUtil.isBlank(email) || email.indexOf('@') <= 0) {
             return null;

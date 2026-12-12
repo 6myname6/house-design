@@ -5,34 +5,31 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * 知识库检索响应体：KbSearchHit
- * 包含搜索召回的候选文档，经过转换后用于返回给上层调用方
- * 
- * @param chunkId       切片id
- * @param documentId    文档id
- * @param documentTitle 文档标题
- * @param heading       文档标题
- * @param document      内容
- * @param score         原始召回分数
- * @param rerankScore   Rerank相关度，0-1，未启用或降级时为null
+ * 知识库检索命中的文档分块，包含来源信息、片段正文及相关度分数。
  */
 @Data
 @AllArgsConstructor
 @NoArgsConstructor
 public class KbSearchHit {
-    /** 切片id */
+    /** 命中的文档分块 ID */
     private Long chunkId;
 
+    /** 分块所属文档 ID */
     private Long documentId;
 
+    /** 分块所属文档标题；文档不存在时为 null */
     private String documentTitle;
 
+    /** 分块所属章节标题；未识别到章节时为 null */
     private String heading;
 
+    /** 命中的分块正文片段，返回前可能已截断 */
     private String content;
 
+    /** 原始召回相关度分数，通常为向量相似度或融合分数 */
     private double score;
-    /** Rerank相关度，0-1，未启用或降级时为null */
+
+    /** Rerank 重排相关度，0-1；未启用或降级时为 null */
     private Double rerankScore;
 
 }

@@ -25,6 +25,13 @@ public class JwtUtil {
     /** 令牌有效期（毫秒），yml 中配置为 7 天 */
     private final long expirationMs;
 
+    /**
+     * 根据配置初始化 HMAC 签名密钥和令牌有效期。
+     *
+     * @param secret JWT 签名密钥原文，UTF-8 编码后至少需要 32 字节
+     * @param expirationMs 签发令牌的有效期（毫秒）
+     * @throws IllegalStateException 密钥不足 32 字节时阻止应用启动
+     */
     public JwtUtil(@Value("${app.jwt.secret}") String secret,
             @Value("${app.jwt.expiration-ms}") long expirationMs) {
         byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
@@ -36,8 +43,12 @@ public class JwtUtil {
     }
 
     /**
-     * 生成 JWT：subject 放 userId，自定义 claim 放 username。
+     * 生成 JWT：subject 放 userId，自定义 claim 放 username，并写入签发时间和过期时间。
      * 注意：payload 只放非敏感信息，绝不放密码。
+     *
+     * @param userId 用户 ID，将转换为令牌 subject
+     * @param username 用户名，写入 username claim
+     * @return 使用 HMAC 密钥签名的紧凑 JWT 字符串
      */
     public String createToken(Long userId, String username) {
         Date now = new Date();
@@ -53,6 +64,11 @@ public class JwtUtil {
     /**
      * 解析并校验令牌（验签 + 验过期）。
      * 令牌非法/过期/被篡改时会抛 JwtException 系列异常，由调用方决定如何处理。
+     *
+     * @param token 不含 Bearer 前缀的原始 JWT
+     * @return 验签通过的令牌声明集合
+     * @throws io.jsonwebtoken.JwtException 令牌格式错误、签名不匹配或已过期时抛出
+     * @throws IllegalArgumentException token 为 null 或空字符串时可能抛出
      */
     public Claims parseToken(String token) {
         return Jwts.parserBuilder()
@@ -62,12 +78,23 @@ public class JwtUtil {
                 .getBody();
     }
 
-    /** 从令牌中取出用户 ID */
+    /**
+     * 解析令牌并从 subject 中取出用户 ID。
+     *
+     * @param token 原始 JWT
+     * @return 令牌 subject 对应的用户 ID
+     * @throws NumberFormatException subject 不是合法数字时抛出
+     */
     public Long getUserId(String token) {
         return Long.valueOf(parseToken(token).getSubject());
     }
 
-    /** 从令牌中取出用户名 */
+    /**
+     * 解析令牌并取出 username 声明。
+     *
+     * @param token 原始 JWT
+     * @return 令牌中的用户名；声明不存在时返回 null
+     */
     public String getUsername(String token) {
         return parseToken(token).get("username", String.class);
     }
@@ -75,6 +102,9 @@ public class JwtUtil {
     /**
      * 校验令牌是否合法（供拦截器使用）。
      * 任何解析异常都视为非法，返回 false，不向上抛出。
+     *
+     * @param token 原始 JWT
+     * @return 验签和有效期校验通过返回 true；任何解析异常返回 false
      */
     public boolean isValid(String token) {
         try {

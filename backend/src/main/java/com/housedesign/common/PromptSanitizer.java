@@ -11,12 +11,16 @@ package com.housedesign.common;
  */
 public final class PromptSanitizer {
 
+    /** 工具类私有构造器，禁止实例化 */
     private PromptSanitizer() {
     }
 
     /**
+     * 清洗用户输入中的不可见控制字符和连续空白，并按长度上限截断。
+     *
      * @param text   原始用户输入，null 视为空串
      * @param maxLen 最大保留字符数（<=0 时不截断）
+     * @return 去除首尾空白后的安全文本；保留换行，制表符和空格收敛为单个空格
      */
     public static String sanitize(String text, int maxLen) {
         if (text == null) {

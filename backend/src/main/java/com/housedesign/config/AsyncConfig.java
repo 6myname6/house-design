@@ -17,8 +17,8 @@ public class AsyncConfig {
      * 生成任务专用线程池。
      *
      * <p>
-     * 与知识库入库线程池隔离：生成任务包含 HTTP 调用（Embedding）和双库写入，
-     * 与入库任务抢线程会导致两边都变慢。
+     * 与知识库入库线程池隔离：生成任务包含户型识别、文生图等外部 HTTP 调用，
+     * 以及 MySQL、Redis 和 COS 操作，与入库任务抢线程会导致两边都变慢。
      * </p>
      *
      * @return 生成线程池，Bean 名 generationExecutor（按字段名注入）

@@ -17,8 +17,14 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class OpenApiConfig {
 
+    /** OpenAPI 安全方案名称，用于关联全局安全要求与 Bearer JWT 定义 */
     private static final String SECURITY_SCHEME = "bearerAuth";
 
+    /**
+     * 构建接口文档元信息及全局 Bearer JWT 认证方案。
+     *
+     * @return 包含平台标题、版本和安全定义的 OpenAPI 对象
+     */
     @Bean
     public OpenAPI houseDesignOpenAPI() {
         return new OpenAPI()
