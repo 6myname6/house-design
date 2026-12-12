@@ -119,7 +119,7 @@
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
 
-        <!-- LangChain4j：OpenAI 兼容协议的模型接入层（智谱 GLM 通过 base-url 兼容接入），
+        <!-- LangChain4j：OpenAI 兼容协议的模型接入层（百炼 Qwen3-VL-Plus 通过 base-url 兼容接入），
              负责自动装配 ChatModel；Boot 3.x 用 -spring-boot-starter（Boot 4 才是 -spring-boot4-starter） -->
         <dependency>
             <groupId>dev.langchain4j</groupId>
