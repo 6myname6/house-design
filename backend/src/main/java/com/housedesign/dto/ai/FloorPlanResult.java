@@ -13,6 +13,9 @@ import lombok.Data;
 @Data
 public class FloorPlanResult {
 
+    /** 图片是否为可识别的户型图；false 时 rooms 为空，不作为可生成户型继续处理 */
+    private Boolean isFloorPlan;
+
     /** 户型类型，如「两室一厅」（仅展示/日志用） */
     private String apartmentType;
 

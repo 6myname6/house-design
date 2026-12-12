@@ -19,6 +19,18 @@ public class RoomPlan {
     /** 估算面积量级文本，如「约18㎡」，仅展示，不做精确丈量承诺 */
     private String approxArea;
 
+    /** 开间（面宽）米数，供生图模型理解空间尺度；无法判断时为 null */
+    private Double widthM;
+
+    /** 进深米数，供生图模型理解空间尺度；无法判断时为 null */
+    private Double depthM;
+
+    /** 主采光朝向（南/北/东/西/东南/西南/东北/西北），供生图模型理解采光方向；无法判断时为 null */
+    private String orientation;
+
+    /** 图中可见家具与固定设施名称，供生图取景参考；无则为空列表 */
+    private List<String> furniture;
+
     /** 门窗/开间/朝向/相连空间等画面特征，拼入该房间生图 prompt */
     private String features;
 

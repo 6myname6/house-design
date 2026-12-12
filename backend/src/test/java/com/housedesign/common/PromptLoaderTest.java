@@ -32,6 +32,15 @@ class PromptLoaderTest {
     }
 
     @Test
+    void floorPlanUserPromptIsExternalized() {
+        String prompt = promptLoader.load("floorplan-user.md");
+        assertFalse(prompt.isBlank());
+        assertTrue(prompt.contains("isFloorPlan"));
+        // 二次调用命中内存缓存，内容保持一致
+        assertEquals(prompt, promptLoader.load("floorplan-user.md"));
+    }
+
+    @Test
     void missingPromptFileFailsFast() {
         assertThrows(IllegalStateException.class, () -> promptLoader.load("not-exists.md"));
     }

@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -25,6 +26,7 @@ import com.housedesign.Service.GenerationService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.AiImageException;
 import com.housedesign.common.BusinessException;
+import com.housedesign.common.NonFloorPlanException;
 import com.housedesign.common.PromptSanitizer;
 import com.housedesign.dto.ai.FloorPlanResult;
 import com.housedesign.dto.ai.RoomPlan;
@@ -42,20 +44,29 @@ import com.housedesign.mapper.ProjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * 户型识别、逐房间效果图生成与照片漫游场景组装实现。
+ *
+ * <p>生成任务提交到独立线程池异步执行，项目级 Redis 占位防止并发重复生成；
+ * 执行期间按房间续期并刷新任务 updated_at，失败时记录原因，终态后释放占位。
+ * 外部模型和存储调用均在异步线程中阻塞执行，不属于数据库事务方法。</p>
+ */
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class GenerationServiceImpl implements GenerationService {
 
-    /** 热点圆点在房间画面中的固定垂直位置（门洞大致高度） */
+    /** 热点圆点在房间画面中的固定垂直位置（门洞大致高度）。 */
     private static final double HOTSPOT_Y = 0.66;
 
-    /** 左/中/右三档门方位对应的水平基准位置 */
+    /** 左侧门方位对应的热点水平基准位置。 */
     private static final double X_LEFT = 0.24;
+    /** 中间门方位对应的热点水平基准位置。 */
     private static final double X_CENTER = 0.50;
+    /** 右侧门方位对应的热点水平基准位置。 */
     private static final double X_RIGHT = 0.76;
 
-    /** 同项目生成中任务的 Redis 占位 key 前缀（原子 SETNX 防并发，替代有竞态的 selectCount 检查） */
+    /** 同项目生成中任务的 Redis 占位 key 前缀（原子 SETNX 防并发，替代有竞态的 selectCount 检查）。 */
     private static final String ACTIVE_KEY_PREFIX = "generation:active:";
 
     /**
@@ -66,18 +77,29 @@ public class GenerationServiceImpl implements GenerationService {
     @Value("${app.generation.lock-ttl-seconds:1800}")
     private long activeKeyTtlSeconds;
 
+    /** 生成任务专用线程池，执行户型识别、逐房间生图和场景组装。 */
     private final ThreadPoolTaskExecutor generationExecutor;
+    /** 生成任务表 Mapper，负责任务状态、结果和心跳时间更新。 */
     private final GeneratedModelMapper generatedModelMapper;
+    /** 设计项目表 Mapper，用于校验项目归属并读取户型图与风格。 */
     private final ProjectMapper projectMapper;
+    /** 文件存储服务，用于将 AI 临时图片转存为 COS 永久地址。 */
     private final FileStorageService fileStorageService;
+    /** 百炼文生图客户端。 */
     private final AIimageService aIimageService;
+    /** 户型图视觉识别服务。 */
     private final FloorPlanAnalysisService floorPlanAnalysisService;
+    /** JSON 序列化工具，用于将漫游场景配置写入数据库。 */
     private final ObjectMapper objectMapper;
+    /** Redis 客户端，用于项目级生成占位的抢占、续期和释放。 */
     private final StringRedisTemplate stringRedisTemplate;
 
-    // 工具方法
-
-    // 实体->响应体
+    /**
+     * 将生成任务实体转换为接口响应，保留场景 JSON、错误信息和时间戳。
+     *
+     * @param model 生成任务实体
+     * @return 生成任务响应
+     */
     private GenerationResponse toResponse(GeneratedModel model) {
         GenerationResponse resp = new GenerationResponse();
         resp.setId(model.getId());
@@ -94,7 +116,14 @@ public class GenerationServiceImpl implements GenerationService {
         return resp;
     }
 
-    // 发起生成
+    /**
+     * 校验项目和设计图，抢占项目级 Redis 占位并创建、派发异步生成任务。
+     *
+     * @param projectId 设计项目 ID
+     * @return 初始 PENDING 状态的生成任务
+     * @throws BusinessException 项目不存在或越权、设计图缺失时返回 404；
+     *                           项目已有生成任务时返回 409；线程池队列满时返回 503
+     */
     @Override
     public GenerationResponse generateRequest(Long projectId) {
         // 当前用户id
@@ -145,7 +174,16 @@ public class GenerationServiceImpl implements GenerationService {
         return toResponse(record);
     }
 
-    // 启动生成（两阶段：读户型 -> 逐房间生图）；终态（SUCCESS/FAILED）一定释放项目占位
+    /**
+     * 执行完整异步生成流程：更新 PROCESSING、识别户型、逐房间生图并转存、组装场景和写入成功结果。
+     *
+     * <p>每个房间完成后续期 Redis 占位并显式刷新 updated_at；任何异常都将任务置为 FAILED，
+     * 最后尽力删除项目占位，Redis 释放失败时等待 TTL 自动过期。</p>
+     *
+     * @param record 已落库的 PENDING 生成任务
+     * @param designProject 已校验归属的设计项目
+     * @param activeKey 项目级 Redis 占位 key
+     */
     private void runGeneration(GeneratedModel record, DesignProject designProject, String activeKey) {
         try {
             // 1.状态改PROCESSING,落库（必须在 try 内：DB 更新异常也要走 FAILED + 释放锁）
@@ -157,7 +195,7 @@ public class GenerationServiceImpl implements GenerationService {
             // 2.阶段①视觉模型识别户型（失败重试1次）
             FloorPlanResult floorPlan = analyzeFloorPlanWithRetry(designProject);
 
-            // 3.阶段②逐房间串行生图并下载落盘（单间"生图+下载"失败重试1次，仍败则整套 FAILED）
+            // 3.阶段②逐房间串行生图，下载图片字节并转存 COS（单间"生图+转存"失败重试1次，仍败则整套 FAILED）
             Map<String, String> roomImageUrls = new LinkedHashMap<>();
             for (RoomPlan room : floorPlan.getRooms()) {
                 String prompt = buildRoomPrompt(designProject, room);
@@ -200,7 +238,12 @@ public class GenerationServiceImpl implements GenerationService {
         }
     }
 
-    /** 任务置 FAILED + 写错误原因；本处异常不能再抛（调用点多在 catch/finally 链路中） */
+    /**
+     * 将任务置为 FAILED 并写入截断后的错误原因；写库异常仅记录日志，不再向失败处理链路抛出。
+     *
+     * @param record 生成任务实体
+     * @param errorMessage 失败原因
+     */
     private void markFailed(GeneratedModel record, String errorMessage) {
         try {
             record.setStatus(GenerationStatus.FAILED);
@@ -211,7 +254,11 @@ public class GenerationServiceImpl implements GenerationService {
         }
     }
 
-    /** 续期生成占位；Redis 异常仅告警，依赖 TTL 兜底，不打断生成主流程 */
+    /**
+     * 续期项目生成占位；Redis 异常仅告警，不打断生成主流程，后续依赖 TTL 兜底。
+     *
+     * @param activeKey 项目级 Redis 占位 key
+     */
     private void renewActiveKey(String activeKey) {
         try {
             stringRedisTemplate.expire(activeKey, Duration.ofSeconds(activeKeyTtlSeconds));
@@ -220,12 +267,22 @@ public class GenerationServiceImpl implements GenerationService {
         }
     }
 
-    // 户型识别（最多2次尝试）
+    /**
+     * 调用视觉模型识别户型，可重试错误最多尝试 2 次，两次之间进行短暂退避；
+     * 图片不是户型图属于确定性失败，不消耗重试次数，直接失败。
+     *
+     * @param designProject 包含可访问户型图 URL 的设计项目
+     * @return 校验并规范化后的户型结构
+     * @throws IllegalStateException 可重试错误两次尝试后仍失败，或图片不是户型图时抛出
+     */
     private FloorPlanResult analyzeFloorPlanWithRetry(DesignProject designProject) {
         RuntimeException last = null;
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
                 return floorPlanAnalysisService.analyze(designProject);
+            } catch (NonFloorPlanException e) {
+                // 同一张图的识别结论不会因重试改变，直接以可读原因失败，省掉一次视觉模型调用
+                throw new IllegalStateException("上传的图片不是户型图，请重新上传户型图", e);
             } catch (RuntimeException e) {
                 last = e;
                 log.warn("户型识别第{}次失败：projectId={}", attempt, designProject.getId(), e);
@@ -236,8 +293,14 @@ public class GenerationServiceImpl implements GenerationService {
     }
 
     /**
-     * 单房间"生图 + 下载落盘"一个重试单元（最多 2 次）。
-     * 下载也收进来：落盘瞬时失败时，远程临时 URL 可能已失效，下一次尝试整单元重来。
+     * 单房间"生图 + 下载并转存 COS"一个重试单元（最多 2 次）。
+     * 下载与转存也纳入重试：瞬时 I/O 或存储失败时，远程临时 URL 可能已失效，下一次尝试整单元重来。
+     *
+     * @param prompt 房间生图提示词
+     * @param roomName 房间名称，用于日志
+     * @return 转存到 COS 后的房间效果图永久 URL
+     * @throws AiImageException 生图遇到不可重试错误时原样抛出
+     * @throws IllegalStateException 可重试错误或下载、存储失败两次后仍失败
      */
     private String generateRoomImageWithRetry(String prompt, String roomName) {
         RuntimeException last = null;
@@ -255,7 +318,7 @@ public class GenerationServiceImpl implements GenerationService {
                 log.warn("房间[{}]生图第{}次可重试失败", roomName, attempt, e);
                 sleepBeforeRetry(attempt, e.getRetryAfterMillis());
             } catch (RuntimeException e) {
-                // 下载/落盘等本地侧瞬时故障：重试整个单元
+                // 下载或 COS 转存等外部 I/O 瞬时故障：重试整个单元
                 last = e;
                 log.warn("房间[{}]效果图下载/落盘第{}次失败", roomName, attempt, e);
                 sleepBeforeRetry(attempt, null);
@@ -267,6 +330,10 @@ public class GenerationServiceImpl implements GenerationService {
     /**
      * 重试前等待：第1次失败后等待，第2次失败后不再等待（由调用方抛错）。
      * 优先采用上游 Retry-After（已夹至 30s）；否则指数退避 2s → 4s。
+     *
+     * @param attempt 刚失败的尝试序号，从 1 开始；第 2 次失败后不再等待
+     * @param retryAfterMillis 上游建议的等待毫秒数，可为空
+     * @throws IllegalStateException 等待期间线程被中断时恢复中断标记并抛出
      */
     private void sleepBeforeRetry(int attempt, Long retryAfterMillis) {
         if (attempt >= 2) {
@@ -281,11 +348,30 @@ public class GenerationServiceImpl implements GenerationService {
         }
     }
 
-    // 组装单个房间的生图提示词：全局风格 + 房间专属特征 + 统一镜头契约
+    /**
+     * 组装单个房间的生图提示词：预设风格、清洗后的用户补充要求、房间尺寸/朝向/家具、房间特征和统一镜头契约。
+     *
+     * @param project 设计项目，提供风格标签与用户补充要求
+     * @param room 户型识别得到的房间信息
+     * @return 可直接提交给文生图模型的提示词
+     */
     private String buildRoomPrompt(DesignProject project, RoomPlan room) {
         StringBuilder sb = new StringBuilder("室内装修写实效果图，单个空间：").append(room.getName());
         if (StringUtils.hasText(room.getApproxArea())) {
             sb.append("（").append(room.getApproxArea().trim()).append("）");
+        }
+        // 开间进深与朝向来自户型识别，用来约束镜头尺度感与采光方向
+        if (room.getWidthM() != null && room.getDepthM() != null) {
+            sb.append("。开间进深约 ").append(String.format(Locale.ROOT, "%.1f×%.1f 米",
+                    room.getWidthM(), room.getDepthM()));
+        }
+        if (StringUtils.hasText(room.getOrientation())) {
+            sb.append("。主采光朝向：").append(room.getOrientation());
+        }
+        // 家具清单同样来自图片识别，经清洗与数量截断后再入 prompt
+        if (room.getFurniture() != null && !room.getFurniture().isEmpty()) {
+            sb.append("。图中可见家具与固定设施：")
+                    .append(PromptSanitizer.sanitize(String.join("、", room.getFurniture()), 120));
         }
         DesignStyle designStyle = DesignStyle.fromCode(project.getStyleLabel());
         if (designStyle != null) {
@@ -310,7 +396,14 @@ public class GenerationServiceImpl implements GenerationService {
         return sb.toString();
     }
 
-    // 组装 photo-tour v2 场景配置（含门方位->热点坐标的规则化映射）
+    /**
+     * 组装 photo-tour v2 场景配置，包括房间图片、户型 bbox、入口及房间跳转热点。
+     *
+     * @param project 设计项目，提供户型原图和展示风格
+     * @param plan 已规范化的户型结构与房间连接关系
+     * @param roomImageUrls 房间 ID 到 COS 效果图 URL 的映射
+     * @return 可序列化入库的漫游场景对象
+     */
     private PhotoTourScene buildScene(DesignProject project, FloorPlanResult plan,
             Map<String, String> roomImageUrls) {
         Map<String, RoomPlan> planById = plan.getRooms().stream()
@@ -345,7 +438,13 @@ public class GenerationServiceImpl implements GenerationService {
         return scene;
     }
 
-    // 门方位 -> 水平坐标；同方位第2、3个门错位错开并夹在画面内
+    /**
+     * 将门方位映射为热点水平坐标；同一方位的第 2、3 个门横向错位，并限制在画面范围内。
+     *
+     * @param side 门方位 left、right 或 center
+     * @param sameSideOrdinal 同一房间内该方位门的序号，从 1 开始
+     * @return 0.08 到 0.92 之间的归一化横坐标
+     */
     private double hotspotX(String side, int sameSideOrdinal) {
         double base = switch (side) {
             case "left" -> X_LEFT;
@@ -360,7 +459,13 @@ public class GenerationServiceImpl implements GenerationService {
         return Math.max(0.08, Math.min(0.92, base + offset));
     }
 
-    // 查询单个任务,轮询
+    /**
+     * 查询当前用户自己的单个生成任务，供前端轮询状态和结果。
+     *
+     * @param id 生成任务 ID
+     * @return 任务状态及生成结果
+     * @throws BusinessException 任务不存在或不属于当前用户时返回 404
+     */
     @Override
     public GenerationResponse querySingleTask(Long id) {
         Long userId = UserContext.getUserId();
@@ -372,7 +477,13 @@ public class GenerationServiceImpl implements GenerationService {
         return toResponse(generatedModel);
     }
 
-    // 项目下的生成记录（倒序）
+    /**
+     * 查询指定项目的生成记录前先校验项目归属，结果按创建时间倒序排列。
+     *
+     * @param projectId 设计项目 ID
+     * @return 该项目的生成任务列表
+     * @throws BusinessException 项目不存在或不属于当前用户时返回 404
+     */
     @Override
     public List<GenerationResponse> listByProject(Long projectId) {
         Long userId = UserContext.getUserId();
@@ -390,7 +501,11 @@ public class GenerationServiceImpl implements GenerationService {
                 .stream().map(this::toResponse).toList();
     }
 
-    // 当前用户所有生成记录（倒序）
+    /**
+     * 按当前登录用户查询全部生成记录，并按创建时间倒序排列。
+     *
+     * @return 当前用户的生成任务列表
+     */
     @Override
     public List<GenerationResponse> listAll() {
         Long userId = UserContext.getUserId();
