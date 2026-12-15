@@ -79,8 +79,6 @@ app:
     image-model: ${AI_IMAGE_MODEL:wanx2.1-t2i-turbo}
     # 房间效果图尺寸：1440x720 = 2:1 宽幅，照片漫游全屏展示用
     room-image-size: 1440x720
-    # 单套户型最多识别并出图的房间数（控制总耗时与风控风险）
-    max-rooms: 6
     timeout-seconds: 300
     memory-ttl-seconds: 86400
 

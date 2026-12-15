@@ -7,7 +7,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -36,7 +35,9 @@ import lombok.extern.slf4j.Slf4j;
  *
  * 数据流：户型图 COS 公网 URL（公共读，云端可直接拉取）→
  * 外置系统契约 + 外置任务说明 + 图片 → VLM → 剥离代码围栏 → Jackson 反序列化 →
- * 结构校验与规范化（连接双向闭合 / 房间数上限 / 尺寸朝向家具清洗 / bbox 裁剪 / 入口兜底）。
+ * 结构校验与规范化（连接双向闭合 / 尺寸朝向家具清洗 / bbox 裁剪 / 入口兜底）。
+ *
+ * 房间清单严格来自户型图本身：不设数量上限、不截断、不合并，由提示词要求模型逐间输出。
  *
  * 模型调用、解析或结构校验失败抛 IllegalStateException，由上层异步流水线决定重试与 FAILED 落库；
  * 模型明确判定图片不是户型图时抛 NonFloorPlanException，上层据此跳过重试。
@@ -66,10 +67,6 @@ public class ZhipuFloorPlanAnalysisServiceImpl implements FloorPlanAnalysisServi
     private final ObjectMapper objectMapper;
     /** 外置提示词加载器，负责读取并缓存系统提示词与用户任务说明。 */
     private final PromptLoader promptLoader;
-
-    /** 允许保留的最大房间数，同时用于提示词占位符和结果截断。 */
-    @Value("${app.ai.max-rooms:6}")
-    private int maxRooms;
 
     /**
      * 调用视觉模型识别项目户型图，并解析、校验和规范化结构化结果。
@@ -114,13 +111,12 @@ public class ZhipuFloorPlanAnalysisServiceImpl implements FloorPlanAnalysisServi
     // ---- 消息构造 ----
 
     /**
-     * 取外置提示词并回填动态参数：文件由 PromptLoader 读一次后常驻内存，这里只做字符串替换。
+     * 取外置系统提示词；文件由 PromptLoader 读一次后常驻内存，房间数不设上限，无需回填占位符。
      *
      * @return 完整的系统提示词全文
      */
     private String buildSystemPrompt() {
-        return promptLoader.load(SYSTEM_PROMPT_FILE)
-                .replace("{{maxRooms}}", String.valueOf(maxRooms));
+        return promptLoader.load(SYSTEM_PROMPT_FILE);
     }
 
     /**
@@ -170,18 +166,15 @@ public class ZhipuFloorPlanAnalysisServiceImpl implements FloorPlanAnalysisServi
 
     /**
      * 校验并规范化 VLM 输出：
-     * 房间数截断 → id/name 清洗唯一 → 尺寸/朝向/家具清洗 → connects 去噪 → 双向闭合 → doorSides 对齐 → bbox 裁剪 → 入口兜底。
+     * id/name 清洗唯一 → 尺寸/朝向/家具清洗 → connects 去噪 → 双向闭合 → doorSides 对齐 → bbox 裁剪 → 入口兜底。
+     *
+     * <p>房间清单与户型图一致，不做数量截断，避免生成结果少房间或与户型图不符。</p>
      *
      * @param result 待原地规范化的户型结果
      * @throws IllegalStateException 房间缺少 id/name、规范化后 id 重复等结构问题时抛出
      */
     private void normalize(FloorPlanResult result) {
         List<RoomPlan> rooms = result.getRooms();
-        if (rooms.size() > maxRooms) {
-            log.warn("户型识别房间数 {} 超过上限 {}，截断前 {} 个", rooms.size(), maxRooms, maxRooms);
-            result.setRooms(new ArrayList<>(rooms.subList(0, maxRooms)));
-            rooms = result.getRooms();
-        }
 
         // 1.id/name 必填、id 规范化为蛇形且唯一，尺寸/朝向/家具字段清洗
         Set<String> ids = new HashSet<>();

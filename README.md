@@ -36,7 +36,7 @@
 | 模块 | 能力说明 |
 | --- | --- |
 | **账号体系** | 用户名密码 / 邮箱验证码注册登录（QQ SMTP 真实发信）、邮箱改密、资料编辑、退出登录；JWT 鉴权，登录失败限流（Redis，连败 5 次锁 10 分钟） |
-| **AI 效果图生成** | 户型图 → Qwen3-VL-Plus 视觉识别房间拓扑/面积/bbox → 万相 wanx2.1-t2i-turbo 逐房间写实生图（最多 6 间）→ 异步任务 + 状态轮询（PENDING→PROCESSING→SUCCESS/FAILED）→ 结果转存腾讯云 COS |
+| **AI 效果图生成** | 户型图 → Qwen3-VL-Plus 视觉识别房间拓扑/面积/bbox → 万相 wanx2.1-t2i-turbo 逐房间写实生图（房间数与户型图一致，不设上限）→ 异步任务 + 状态轮询（PENDING→PROCESSING→SUCCESS/FAILED）→ 结果转存腾讯云 COS |
 | **照片漫游** | Viewer3D 全屏沉浸式预览：呼吸热点跳房、Ken Burns 缓慢扫视 + 鼠标视差营造空间感、户型小地图四向联动、缩略图条、键盘 ←/→ 切换房间 |
 | **AI 设计助手** | 基于 LangChain4j + Qwen3-VL-Plus 的多模态对话：纯文本 / 图片 / 图文混合提问；**RAG 增强**：每轮检索知识库 Top3 注入上下文，回答返回 `[S1]…[Sn]` 引用与出处；支持多轮记忆与会话历史 |
 | **RAG 知识库** | 文件（PDF / Word / Markdown / TXT / HTML，Tika 解析）与文本录入；异步入库状态机 + 3 秒轮询；PUBLIC/PRIVATE 可见性；混合检索（pgvector 向量 + MySQL ngram 关键词 → RRF → gte-rerank-v2 精排）+ 双信号拒答；支持重建索引与删除 |
@@ -64,7 +64,7 @@
 
 
 
-1. **AI 生成是两阶段 Pipeline，不是简单调 API**：先用视觉模型把户型图转成结构化 JSON（房间、连接拓扑、估算面积、bbox），经规范化校验（连接双向闭合、bbox 裁剪、房间数截断）后，再逐房间文生图、组装 photo-tour 场景配置——这是「一张图」变「可漫游的家」的关键设计。
+1. **AI 生成是两阶段 Pipeline，不是简单调 API**：先用视觉模型把户型图转成结构化 JSON（房间、连接拓扑、估算面积、bbox），经规范化校验（连接双向闭合、bbox 裁剪、房间数与户型图一致不做截断）后，再逐房间文生图、组装 photo-tour 场景配置——这是「一张图」变「可漫游的家」的关键设计。
 2. **异步任务 + 分布式防并发**：生成任务走独立线程池 + 状态机轮询；同一项目并发提交用 Redis SETNX 兜底（终态 finally 释放 + 30min TTL 防死锁），并行双发实测严格返回 200 + 409，复测记录见 [docs/TODO.md](docs/TODO.md)。
 3. **一个 Redis 实例，四类键设计**：登录限流（INCR + EXPIRE）、邮箱验证码（TTL + 一次性）、退出登录 token 黑名单、生成防并发锁——四种场景各自独立的键结构与过期策略，键设计见 [docs/数据库设计.md](docs/数据库设计.md) 末尾。
 4. **LangChain4j 声明式 + 原生双路接入**：纯文本对话走 `@AiService` + `@SystemMessage` 角色设定；图文链路因 1.0.1 版本 AiService 不支持图片参数，降级直连 `ChatModel` 手工组装 `TextContent + ImageContent` 多模态消息；模型 429/超时/5xx 统一转译为 503 友好提示，401 配置错误不吞。

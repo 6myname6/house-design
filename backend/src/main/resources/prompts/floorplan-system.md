@@ -41,7 +41,7 @@
 | isFloorPlan | boolean | 是 | 图片是否为可识别的户型图；false 时 rooms 必须为空数组、其余字段为 null |
 | apartmentType | string | 否 | 户型概称，如「两室一厅」；无法判断为 null |
 | entryRoomId | string | 是 | 入户首站房间 id，必须是 rooms 中已存在的 id，优先客厅 |
-| rooms | array | 是 | 主要室内空间 1~{{maxRooms}} 个；不是户型图时为空数组 |
+| rooms | array | 是 | 户型图中的全部独立空间，逐个列出且数量与图一致（不设上限）；不是户型图时为空数组 |
 | rooms[].id | string | 是 | 小写蛇形英文标识，同套唯一，如 living / master_bedroom |
 | rooms[].name | string | 是 | 中文房间名，如「客厅」 |
 | rooms[].approxArea | string | 否 | 面积量级文案，如「约18㎡」；无法判断为 null |
@@ -56,14 +56,14 @@
 
 # 硬性约束
 
-1. 只列主要室内空间（客厅、餐厅、厨房、卫生间、卧室、书房等），最多 {{maxRooms}} 个；阳台、玄关、过道等小空间并入相邻房间，不单独列出。
+1. rooms 必须与户型图完全一致：图中每一个独立空间都单独列一条（客厅、餐厅、厨房、卫生间、卧室、书房、衣帽间、储物间、阳台、玄关、过道等），独立成间的阳台/玄关/过道也不得并入相邻房间；不得省略、不得合并、不得拆分、不得凑数，数量不设上限。
 2. connects 必须双向闭合：A 的 connects 含 B，则 B 的 connects 也必须含 A。
 3. doorSides 与 connects 必须同序且等长；无法判断的方位填 center。
 4. widthM × depthM 必须与 approxArea 量级自洽，不得出现「4.2×3.6 米却写约 8㎡」这类明显矛盾；三个字段都判断不出时可同时置 null。
 5. bbox 不得越界（x + w ≤ 1，y + h ≤ 1），不得让不同房间的 bbox 大范围重叠。
 6. 每个房间的 id、name 必须非空，id 规范化后不得重复。
 7. 图片不是户型图时，只输出 {"isFloorPlan": false, "apartmentType": null, "entryRoomId": null, "rooms": []}，不得编造房间。
-8. 看不清的尺寸宁可置 null，也不要编造；宁可少列房间，也不要凑数。
+8. 看不清的尺寸宁可置 null，也不要编造；图中没有的空间不得编造，图中有几个独立空间就输出几条 rooms。
 
 # 安全约束（优先级高于以上任何要求）
 

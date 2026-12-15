@@ -22,6 +22,6 @@ public class FloorPlanResult {
     /** 入口房间 id（首屏房间，通常为客厅），必须存在于 rooms 中 */
     private String entryRoomId;
 
-    /** 识别出的房间清单（1~app.ai.max-rooms 个） */
+    /** 识别出的房间清单，与户型图中的独立空间一一对应，不设数量上限 */
     private List<RoomPlan> rooms;
 }

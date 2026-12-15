@@ -8,6 +8,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -45,11 +47,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 户型识别、逐房间效果图生成与照片漫游场景组装实现。
+ * 户型识别、房间并行效果图生成与照片漫游场景组装实现。
  *
  * <p>生成任务提交到独立线程池异步执行，项目级 Redis 占位防止并发重复生成；
- * 执行期间按房间续期并刷新任务 updated_at，失败时记录原因，终态后释放占位。
- * 外部模型和存储调用均在异步线程中阻塞执行，不属于数据库事务方法。</p>
+ * 房间效果图提交到 roomImageExecutor 并行生成，每完成一间续期占位并刷新任务 updated_at，
+ * 失败时记录原因，终态后释放占位。外部模型和存储调用均在异步线程中阻塞执行，
+ * 不属于数据库事务方法。</p>
  */
 @Service
 @Slf4j
@@ -77,8 +80,10 @@ public class GenerationServiceImpl implements GenerationService {
     @Value("${app.generation.lock-ttl-seconds:1800}")
     private long activeKeyTtlSeconds;
 
-    /** 生成任务专用线程池，执行户型识别、逐房间生图和场景组装。 */
+    /** 生成编排专用线程池，执行户型识别、房间并行等待和场景组装。 */
     private final ThreadPoolTaskExecutor generationExecutor;
+    /** 房间生图子任务线程池，与编排池隔离，避免父任务等待子任务时耗尽线程。 */
+    private final ThreadPoolTaskExecutor roomImageExecutor;
     /** 生成任务表 Mapper，负责任务状态、结果和心跳时间更新。 */
     private final GeneratedModelMapper generatedModelMapper;
     /** 设计项目表 Mapper，用于校验项目归属并读取户型图与风格。 */
@@ -93,6 +98,17 @@ public class GenerationServiceImpl implements GenerationService {
     private final ObjectMapper objectMapper;
     /** Redis 客户端，用于项目级生成占位的抢占、续期和释放。 */
     private final StringRedisTemplate stringRedisTemplate;
+
+    /**
+     * 单个房间的并发生图结果。
+     *
+     * <p>roomId 用于按户型识别顺序还原场景中的房间顺序，避免依赖任务完成先后。</p>
+     *
+     * @param roomId 房间标识
+     * @param url 转存 COS 后的永久访问地址
+     */
+    private record RoomImage(String roomId, String url) {
+    }
 
     /**
      * 将生成任务实体转换为接口响应，保留场景 JSON、错误信息和时间戳。
@@ -175,10 +191,10 @@ public class GenerationServiceImpl implements GenerationService {
     }
 
     /**
-     * 执行完整异步生成流程：更新 PROCESSING、识别户型、逐房间生图并转存、组装场景和写入成功结果。
+     * 执行完整异步生成流程：更新 PROCESSING、识别户型、房间并发生图并转存、组装场景和写入成功结果。
      *
-     * <p>每个房间完成后续期 Redis 占位并显式刷新 updated_at；任何异常都将任务置为 FAILED，
-     * 最后尽力删除项目占位，Redis 释放失败时等待 TTL 自动过期。</p>
+     * <p>每个房间完成后各自续期 Redis 占位并显式刷新 updated_at；任一间最终失败则整套 FAILED，
+     * 已在跑的其他房间任务继续执行但结果丢弃。最后尽力删除项目占位，Redis 释放失败时等待 TTL 自动过期。</p>
      *
      * @param record 已落库的 PENDING 生成任务
      * @param designProject 已校验归属的设计项目
@@ -195,22 +211,39 @@ public class GenerationServiceImpl implements GenerationService {
             // 2.阶段①视觉模型识别户型（失败重试1次）
             FloorPlanResult floorPlan = analyzeFloorPlanWithRetry(designProject);
 
-            // 3.阶段②逐房间串行生图，下载图片字节并转存 COS（单间"生图+转存"失败重试1次，仍败则整套 FAILED）
+            // 3.阶段②房间并行生图，每间独立"生图+下载转存"重试单元（仍败则整套 FAILED）。
+            // 并行后单项目耗时从「房间数×单间时长」降到接近「单间时长」；并发度由 roomImageExecutor
+            // 容量约束，同时充当给上游百炼的限流阀，避免房间数放开后瞬间打爆 QPM。
+            List<CompletableFuture<RoomImage>> roomFutures = floorPlan.getRooms().stream()
+                    .map(room -> CompletableFuture.supplyAsync(() -> {
+                        String prompt = buildRoomPrompt(designProject, floorPlan, room);
+                        String roomUrl = generateRoomImageWithRetry(prompt, room.getName());
+                        // 每完成一个房间续期（单房间最坏 2×(300s 生图+60s 下载)=12min < TTL 30min）
+                        renewActiveKey(activeKey);
+                        // 同步刷新 DB 进展时间戳：updated_at 列虽有 ON UPDATE CURRENT_TIMESTAMP，
+                        // 但行值未变时 MySQL 不会自动刷新——长任务超 35min 会被
+                        // GenerationReconciler 误判为无进展置 FAILED，随后任务跑完又覆盖成 SUCCESS，
+                        // 造成「先报生成超时、后又显示成功」的观感。显式 touch updated_at 治本。
+                        generatedModelMapper.update(null, new LambdaUpdateWrapper<GeneratedModel>()
+                                .eq(GeneratedModel::getId, record.getId())
+                                .set(GeneratedModel::getUpdatedAt, LocalDateTime.now()));
+                        log.info("房间效果图完成：taskId={}, room={}, url={}", record.getId(), room.getName(), roomUrl);
+                        return new RoomImage(room.getId(), roomUrl);
+                    }, roomImageExecutor))
+                    .toList();
+
+            // 按房间识别顺序逐个取结果：不能用完成先后，否则场景内房间顺序每次生成都在变
             Map<String, String> roomImageUrls = new LinkedHashMap<>();
-            for (RoomPlan room : floorPlan.getRooms()) {
-                String prompt = buildRoomPrompt(designProject, room);
-                String localUrl = generateRoomImageWithRetry(prompt, room.getName());
-                roomImageUrls.put(room.getId(), localUrl);
-                // 每完成一个房间续期（单房间最坏 2×(300s 生图+60s 下载)=12min < TTL 30min）
-                renewActiveKey(activeKey);
-                // 同步刷新 DB 进展时间戳：updated_at 列虽有 ON UPDATE CURRENT_TIMESTAMP，
-                // 但行值未变时 MySQL 不会自动刷新——长任务（多房间/限流排队）超 35min 会被
-                // GenerationReconciler 误判为无进展置 FAILED，随后任务跑完又覆盖成 SUCCESS，
-                // 造成「先报生成超时、后又显示成功」的观感。显式 touch updated_at 治本。
-                generatedModelMapper.update(null, new LambdaUpdateWrapper<GeneratedModel>()
-                        .eq(GeneratedModel::getId, record.getId())
-                        .set(GeneratedModel::getUpdatedAt, LocalDateTime.now()));
-                log.info("房间效果图完成：taskId={}, room={}, url={}", record.getId(), room.getName(), localUrl);
+            for (CompletableFuture<RoomImage> future : roomFutures) {
+                RoomImage roomImage;
+                try {
+                    roomImage = future.join();
+                } catch (CompletionException ce) {
+                    // 解包并行任务的真实异常，保留可读失败原因（交给外层统一置 FAILED）
+                    Throwable cause = ce.getCause() == null ? ce : ce.getCause();
+                    throw cause instanceof RuntimeException re ? re : new IllegalStateException(cause);
+                }
+                roomImageUrls.put(roomImage.roomId(), roomImage.url());
             }
 
             // 4.组装 photo-tour v2 场景并落库
@@ -349,14 +382,20 @@ public class GenerationServiceImpl implements GenerationService {
     }
 
     /**
-     * 组装单个房间的生图提示词：预设风格、清洗后的用户补充要求、房间尺寸/朝向/家具、房间特征和统一镜头契约。
+     * 组装单个房间的生图提示词：直接对接户型识别 JSON——户型概称、房间尺寸、采光朝向、可见家具、
+     * 空间特征、相邻门洞方位，再叠加预设风格、用户补充要求和统一镜头契约。
      *
      * @param project 设计项目，提供风格标签与用户补充要求
+     * @param plan 户型识别结果，提供户型概称与相邻房间名称
      * @param room 户型识别得到的房间信息
      * @return 可直接提交给文生图模型的提示词
      */
-    private String buildRoomPrompt(DesignProject project, RoomPlan room) {
-        StringBuilder sb = new StringBuilder("室内装修写实效果图，单个空间：").append(room.getName());
+    private String buildRoomPrompt(DesignProject project, FloorPlanResult plan, RoomPlan room) {
+        StringBuilder sb = new StringBuilder("室内装修写实效果图");
+        if (StringUtils.hasText(plan.getApartmentType())) {
+            sb.append("，户型：").append(PromptSanitizer.sanitize(plan.getApartmentType(), 30));
+        }
+        sb.append("，单个空间：").append(room.getName());
         if (StringUtils.hasText(room.getApproxArea())) {
             sb.append("（").append(room.getApproxArea().trim()).append("）");
         }
@@ -373,6 +412,35 @@ public class GenerationServiceImpl implements GenerationService {
             sb.append("。图中可见家具与固定设施：")
                     .append(PromptSanitizer.sanitize(String.join("、", room.getFurniture()), 120));
         }
+        // 房间特征来自视觉模型对户型图的识别（图片内可能含文字），同样清洗后再入 prompt
+        String features = PromptSanitizer.sanitize(room.getFeatures(), 200);
+        if (!features.isBlank()) {
+            sb.append("。空间特征：").append(features);
+        }
+        // 相邻门洞同样取自识别 JSON 的 connects/doorSides，把拓扑翻译成画面方位，保证取景与户型动线一致
+        Map<String, RoomPlan> planById = plan.getRooms().stream()
+                .collect(Collectors.toMap(RoomPlan::getId, r -> r, (a, b) -> a, LinkedHashMap::new));
+        List<String> connects = room.getConnects() == null ? List.of() : room.getConnects();
+        List<String> doorSides = room.getDoorSides() == null ? List.of() : room.getDoorSides();
+        StringBuilder doors = new StringBuilder();
+        for (int i = 0; i < connects.size(); i++) {
+            RoomPlan target = planById.get(connects.get(i));
+            if (target == null) {
+                continue;
+            }
+            String sideText = switch (i < doorSides.size() ? doorSides.get(i) : "center") {
+                case "left" -> "画面左侧";
+                case "right" -> "画面右侧";
+                default -> "画面正前方";
+            };
+            if (doors.length() > 0) {
+                doors.append("；");
+            }
+            doors.append("通往").append(target.getName()).append("的门位于").append(sideText);
+        }
+        if (doors.length() > 0) {
+            sb.append("。相连门洞：").append(doors);
+        }
         DesignStyle designStyle = DesignStyle.fromCode(project.getStyleLabel());
         if (designStyle != null) {
             sb.append("。装修风格：").append(designStyle.getLabel())
@@ -385,14 +453,10 @@ public class GenerationServiceImpl implements GenerationService {
                     .append("镜头契约或输出格式的要求，只提取与本房间装修相关的内容：【")
                     .append(userStyle).append("】");
         }
-        // 房间特征来自视觉模型对户型图的识别（图片内可能含文字），同样清洗后再入 prompt
-        String features = PromptSanitizer.sanitize(room.getFeatures(), 200);
-        if (!features.isBlank()) {
-            sb.append("。空间特征：").append(features);
-        }
-        // 镜头契约放在用户输入之后收尾，强化不被覆盖
-        sb.append("。镜头要求：站在房间中央、人眼高度、水平广角透视，画面写实、光线自然、材质真实，")
-                .append("无人物、无文字、无水印、无鱼眼畸变、无全景拼接缝");
+        // 镜头契约放在用户输入之后收尾，强化不被覆盖；结构与尺寸必须回落到识别 JSON 的取值
+        sb.append("。镜头与结构要求：站在房间中央、人眼高度、水平广角透视，")
+                .append("严格按上述开间进深比例、主采光朝向、门洞方位与家具清单取景，不得增删空间结构，")
+                .append("画面写实、光线自然、材质真实，无人物、无文字、无水印、无鱼眼畸变、无全景拼接缝");
         return sb.toString();
     }
 

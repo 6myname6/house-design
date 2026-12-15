@@ -25,10 +25,12 @@ class PromptLoaderTest {
     }
 
     @Test
-    void floorPlanPromptKeepsJsonContractAndRoomLimitPlaceholder() {
+    void floorPlanPromptKeepsJsonContractWithoutRoomLimit() {
         String prompt = promptLoader.load("floorplan-system.md");
         assertTrue(prompt.contains("\"apartmentType\""));
-        assertTrue(prompt.contains("{{maxRooms}}"));
+        assertTrue(prompt.contains("\"rooms\""));
+        // 房间数不设上限：提示词中不得残留数量占位符，避免被误替换成固定上限
+        assertFalse(prompt.contains("{{maxRooms}}"));
     }
 
     @Test
