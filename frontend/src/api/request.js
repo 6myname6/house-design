@@ -32,8 +32,11 @@ request.interceptors.response.use(
     if (res.code === 200) {
       return res.data
     }
+    // 业务错误：保留后端 code，便于页面区分 404 等可自行处理的分支
+    const bizError = new Error(res.message || '请求失败')
+    bizError.code = res.code
     ElMessage.error(res.message || '请求失败')
-    return Promise.reject(new Error(res.message || '请求失败'))
+    return Promise.reject(bizError)
   },
   (error) => {
     // HTTP 401：token 失效 → 清空并跳登录页（message 透传后端：过期/被互踢/黑名单文案不同）

@@ -148,6 +148,19 @@ public class PostServiceImpl implements PostService {
                         .eq(CommentLike::getUserId, userId)) > 0;
     }
 
+    /**
+     * 判断当前登录用户是否已点赞指定帖子。
+     *
+     * @param postId 帖子 ID
+     * @return 存在当前用户点赞记录时返回 true
+     */
+    private boolean isPostLiked(Long postId) {
+        return postLikeMapper.selectCount(
+                new LambdaQueryWrapper<PostLike>()
+                        .eq(PostLike::getPostId, postId)
+                        .eq(PostLike::getUserId, UserContext.getUserId())) > 0;
+    }
+
     // 业务方法
 
     /**
@@ -209,6 +222,29 @@ public class PostServiceImpl implements PostService {
         // 4. 返回总数 + 当前页数据
         log.info("帖子列表查询完成：userId={}, total={}, pageCount={}", userId, page.getTotal(), records.size());
         return new PageResult<>(page.getTotal(), records);
+    }
+
+    /**
+     * 按 ID 查询单条帖子详情，并回填当前用户点赞状态。
+     *
+     * <p>点赞数直接取帖子冗余计数，不再实时统计；作者信息单次主键查询补全。</p>
+     *
+     * @param id 帖子 ID
+     * @return 帖子详情响应
+     * @throws BusinessException 帖子不存在时返回 404
+     */
+    @Override
+    public PostResponse getPostDetail(Long id) {
+        Long userId = UserContext.getUserId();
+        log.info("查询帖子详情：postId={}, userId={}", id, userId);
+        // 1.校验帖子是否存在
+        Post post = postMapper.selectById(id);
+        if (post == null) {
+            log.warn("查询帖子详情失败-帖子不存在：postId={}, userId={}", id, userId);
+            throw new BusinessException(404, "抱歉，帖子不存在了~");
+        }
+        // 2.补作者信息 + 当前用户点赞态，复用列表同一套响应装配逻辑
+        return toResponse(post, userMapper.selectById(post.getUserId()), isPostLiked(id));
     }
 
     /**

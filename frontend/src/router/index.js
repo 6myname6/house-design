@@ -46,6 +46,12 @@ const routes = [
     component: () => import('../views/Community.vue')
   },
   {
+    // 帖子详情二级页：从社区列表 / 我的发布进入，保留顶部导航
+    path: '/posts/:id',
+    name: 'PostDetail',
+    component: () => import('../views/PostDetail.vue')
+  },
+  {
     path: '/ai-chat',
     name: 'AiChat',
     component: () => import('../views/AiChat.vue')

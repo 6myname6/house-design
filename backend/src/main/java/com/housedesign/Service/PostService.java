@@ -35,6 +35,17 @@ public interface PostService {
     PageResult<PostResponse> postList(boolean mine, int pageNum, int pageSize);
 
     /**
+     * 查询单条帖子详情，供帖子详情页使用。
+     *
+     * <p>帖子对全体登录用户可见，不做作者归属限制；仅按 ID 取数并回填当前用户点赞状态。</p>
+     *
+     * @param id 帖子 ID
+     * @return 帖子详情，含作者信息与当前用户点赞状态
+     * @throws com.housedesign.common.BusinessException 帖子不存在时返回 404，不区分「不存在」与「无权查看」
+     */
+    PostResponse getPostDetail(Long id);
+
+    /**
      * 删除当前用户自己的帖子及其评论、点赞关联数据。
      *
      * @param id 帖子 ID

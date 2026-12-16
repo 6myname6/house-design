@@ -273,15 +273,33 @@
 
 ## 社区模块（装修小圈）
 
-- [x] **帖子点赞/取消点赞**（§5.4）
+- [x] **帖子点赞/取消点赞**（§5.6）
   - 位置：`PostController` + `PostService.togglePostLike(postId)`
   - 表 `t_post_like` 已建（`UNIQUE(post_id, user_id)` 防重），参照 `toggleCommentLike` 模式实现
-- [x] **帖子评论**（§5.5，含评论列表 `GET /api/posts/{postId}/comments`）
+- [x] **帖子评论**（§5.7，含评论列表 `GET /api/posts/{postId}/comments`，§5.4）
   - 位置：`PostController` + `PostService.commentApost(postId, CommentRequest)`
   - `t_post_comment` 已支持（parent_id 置 NULL 即顶层评论）
-- [x] **删除评论**（§5.6）
+- [x] **删除评论**（§5.10）
   - 位置：`CommentController` + `PostService.delComment(commentId)`
   - 仅作者可删，归属校验参照 `deletePost`
+
+### 帖子详情页（C-12，2026-12-16 启动，SDD 规格已定稿）
+
+> 规格与任务：`specs/001-post-detail/`（spec.md / plan.md / tasks.md）；接口契约见接口文档 §5.3。
+
+- [x] **文档先行**：接口文档新增 §5.3 帖子详情（原 5.3–5.10 顺延为 5.4–5.11），需求文档 C-12 与产品文档社区能力更新
+- [x] **后端：单帖详情接口** `GET /api/posts/{id}`
+  - `PostServiceImpl#getPostDetail`：`postMapper.selectById` 为空抛 `BusinessException(404, "抱歉，帖子不存在了~")` → 补作者 → `isPostLiked` → 复用 `toResponse`
+  - `PostController`：`@GetMapping("/{id}")` 一行委派；SQL ≤ 3 条，日志只记 postId/userId
+- [x] **前端：详情页 + 评论组件抽取**
+  - 新增 `views/PostDetail.vue`、`components/PostComments.vue`；路由 `/posts/:id`；`api/post.js#getPost`
+  - `Community.vue`：卡片正文/图片区跳转详情，评论块改为引用 `PostComments`（复用同一套点赞/回复/删除逻辑）
+  - `api/request.js` 业务错误保留 `code`，供详情页区分「帖子不存在（404）」与网络失败
+- [x] **验证（2026-12-16 冒烟通过）**：`mvn clean test` 24/24、`npm run build` 通过；接口层 16 项（登录/发帖/详情/点赞/评论/回复/越权/404/401/删除）全过；UI 层用 smoke 账号实测——列表点正文进入 `/posts/123`、点赞 0→1、发表评论后计数 0→1、作者见「删除帖子」、`/posts/999999` 显示「帖子不存在或已删除」+「返回装修小圈」、删除帖子后回列表且该帖消失。测试帖/评论/账号已清理
+- [ ] **遗留（本期不做）**
+  - 评论列表未分页；`commentList` 每条评论查作者与点赞存在 N+1
+  - 发帖接口（§5.1）响应里 `likeCount/commentCount/createdAt` 为 `null`：`postMapper.insert` 后未回查数据库默认值，与接口文档样例不一致（详情接口不受影响，走主键查询）
+  - `deletePost` 删除他人帖子返回 400「只能删除自己的帖子」，与 AGENTS「不存在与越权统一 404」口径不一致（改动面涉及既有行为，单独排期）
 
 ## 代码审查第三批：3D 生成链路稳定性（✅ 2026-10-13 完成，修复计划第 9–12 项）
 

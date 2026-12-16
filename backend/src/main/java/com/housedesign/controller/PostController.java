@@ -83,6 +83,17 @@ public class PostController {
     }
 
     /**
+     * 查询单条帖子详情；评论列表由独立接口获取。
+     *
+     * @param id 帖子 ID
+     * @return 帖子详情，含作者信息与当前用户点赞状态
+     */
+    @GetMapping("/{id}")
+    public Result<PostResponse> getPostDetail(@PathVariable Long id) {
+        return Result.success(postService.getPostDetail(id));
+    }
+
+    /**
      * 查询指定帖子的评论列表，并包含各评论下的回复。
      *
      * @param postId 帖子 ID

@@ -5,6 +5,11 @@ export function listPosts(pageNum = 1, pageSize = 20, mine = false) {
   return request.get('/api/posts', { params: { pageNum, pageSize, mine } })
 }
 
+// 单帖详情（详情页用；评论另走 listComments）
+export function getPost(id) {
+  return request.get(`/api/posts/${id}`)
+}
+
 // 发表帖子：{ content, images }
 export function createPost(data) {
   return request.post('/api/posts', data)
