@@ -58,7 +58,7 @@
         </div>
       </section>
 
-      <!-- 页签：帖子 / 关注 / 粉丝 -->
+      <!-- 页签：帖子 / 关注 / 粉丝（关注与粉丝列表仅本人主页展示，他人主页只展示帖子） -->
       <div class="tabs" role="tablist">
         <button
           type="button"
@@ -69,6 +69,7 @@
           帖子 {{ profile.postCount ?? 0 }}
         </button>
         <button
+          v-if="profile.self"
           type="button"
           class="tab-btn"
           :class="{ active: activeTab === 'following' }"
@@ -77,6 +78,7 @@
           关注 {{ profile.followingCount ?? 0 }}
         </button>
         <button
+          v-if="profile.self"
           type="button"
           class="tab-btn"
           :class="{ active: activeTab === 'followers' }"
@@ -333,16 +335,21 @@ async function loadProfile() {
   } finally {
     loading.value = false
   }
+  // 关注/粉丝列表仅本人主页展示：他人主页若带 tab 参数，回落到帖子页签
+  if (profile.value && !profile.value.self && activeTab.value !== 'posts') {
+    activeTab.value = 'posts'
+  }
   if (profile.value) await ensureTabLoaded(activeTab.value)
 }
 
-/** 当前页签数据未加载时按需加载 */
+/** 当前页签数据未加载时按需加载（关注/粉丝列表仅本人主页可见） */
 async function ensureTabLoaded(tab) {
   if (!profile.value) return
   if (tab === 'posts') {
     if (!postsLoaded.value && !postsLoading.value) await loadPosts(1)
     return
   }
+  if (!profile.value.self) return
   const list = relationLists[tab]
   if (!list.loaded && !list.loading) await loadRelations(tab, 1)
 }
@@ -493,11 +500,13 @@ watch(
   }
 )
 
-// 地址栏 query.tab 变化时切换页签
+// 地址栏 query.tab 变化时切换页签（关注/粉丝页签仅本人主页可进入）
 watch(
   () => route.query.tab,
   (tab) => {
-    if (TABS.includes(tab) && tab !== activeTab.value) activeTab.value = tab
+    if (TABS.includes(tab) && tab !== activeTab.value && (tab === 'posts' || profile.value?.self)) {
+      activeTab.value = tab
+    }
   }
 )
 

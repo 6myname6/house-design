@@ -5,6 +5,30 @@
       <el-button type="primary" @click="openPublish">发表动态</el-button>
     </header>
 
+    <!-- 帖子流页签：全部 / 关注 -->
+    <div class="feed-tabs" role="tablist">
+      <button
+        type="button"
+        class="feed-tab"
+        :class="{ active: activeTab === 'all' }"
+        role="tab"
+        :aria-selected="activeTab === 'all'"
+        @click="switchTab('all')"
+      >
+        全部
+      </button>
+      <button
+        type="button"
+        class="feed-tab"
+        :class="{ active: activeTab === 'following' }"
+        role="tab"
+        :aria-selected="activeTab === 'following'"
+        @click="switchTab('following')"
+      >
+        关注
+      </button>
+    </div>
+
     <!-- 加载骨架屏 -->
     <div v-if="loading" class="post-list">
       <div v-for="i in 3" :key="i" class="post-card">
@@ -30,7 +54,10 @@
 
     <!-- 空态 -->
     <div v-else-if="posts.length === 0" class="state-box">
-      <el-empty description="还没有动态，来发第一条吧">
+      <el-empty v-if="activeTab === 'following'" description="关注的人还没有发布动态">
+        <el-button type="primary" plain @click="switchTab('all')">看看全部</el-button>
+      </el-empty>
+      <el-empty v-else description="还没有动态，来发第一条吧">
         <el-button type="primary" @click="openPublish">发表动态</el-button>
       </el-empty>
     </div>
@@ -166,12 +193,17 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '../stores/user'
-import { listPosts, createPost, toggleLike, deletePost } from '../api/post'
+import { useNotificationStore } from '../stores/notification'
+import { listPosts, listFollowingPosts, createPost, toggleLike, deletePost } from '../api/post'
 import { uploadFile } from '../api/file'
 import PostComments from '../components/PostComments.vue'
 
 const userStore = useUserStore()
+const notification = useNotificationStore()
 const router = useRouter()
+
+/** 当前帖子流页签：all=全部，following=我关注的用户 */
+const activeTab = ref('all')
 
 const posts = ref([])
 const loading = ref(false)
@@ -225,10 +257,21 @@ async function onPageChange(page) {
 }
 
 async function fetchPage(page) {
-  const res = await listPosts(page, pageSize)
+  // 按当前页签选择接口：关注流由服务端记录已读时间，返回后刷新角标清零小圈红点
+  const fetcher = activeTab.value === 'following' ? listFollowingPosts : listPosts
+  const res = await fetcher(page, pageSize)
   posts.value = res.records || []
   total.value = res.total || 0
   pageNum.value = page
+  if (activeTab.value === 'following') notification.refresh()
+}
+
+/** 切换页签：重置分页与展开评论后重新加载 */
+function switchTab(tab) {
+  if (tab === activeTab.value) return
+  activeTab.value = tab
+  expandedId.value = null
+  load()
 }
 
 function formatTime(t) {
@@ -381,6 +424,34 @@ async function publish() {
   font-size: var(--hd-text-h1);
   line-height: var(--hd-text-h1-line);
   font-weight: var(--hd-font-weight-medium);
+}
+/* 帖子流页签：全部 / 关注 */
+.feed-tabs {
+  display: flex;
+  gap: var(--hd-space-3);
+  border-bottom: var(--hd-hairline);
+  margin-bottom: var(--hd-space-2);
+}
+.feed-tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  padding: 8px 2px;
+  margin-bottom: -1px;
+  color: var(--hd-neutral-500);
+  font-family: inherit;
+  font-size: var(--hd-text-body);
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: color var(--hd-duration-fast) ease-out,
+    border-color var(--hd-duration-fast) ease-out;
+}
+.feed-tab:hover {
+  color: var(--hd-ink);
+}
+.feed-tab.active {
+  color: var(--hd-ink);
+  border-bottom-color: var(--hd-primary-600);
 }
 .post-list {
   display: flex;

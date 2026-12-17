@@ -5,6 +5,11 @@ export function listPosts(pageNum = 1, pageSize = 20, mine = false) {
   return request.get('/api/posts', { params: { pageNum, pageSize, mine } })
 }
 
+// 关注信息流（分页；当前用户关注的用户发布的帖子，请求即记录已读时间、清零小圈红点）
+export function listFollowingPosts(pageNum = 1, pageSize = 20) {
+  return request.get('/api/posts/following', { params: { pageNum, pageSize } })
+}
+
 // 单帖详情（详情页用；评论另走 listComments）
 export function getPost(id) {
   return request.get(`/api/posts/${id}`)
