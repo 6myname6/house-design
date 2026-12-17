@@ -197,3 +197,52 @@ CREATE TABLE IF NOT EXISTS `t_price_rule` (
 
 ALTER TABLE t_kb_document
 ADD COLUMN raw_content LONGTEXT NULL COMMENT '纯文本来源的原始正文（TEXT），供切块与重建索引使用' AFTER oss_url;
+
+-- 关注关系表（R-1 / R-2）：单向关注记录；A→B 与 B→A 同时存在即好友
+CREATE TABLE IF NOT EXISTS `t_follow` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `follower_id` BIGINT NOT NULL COMMENT '关注者用户 ID（逻辑外键 → t_user.id）',
+    `followee_id` BIGINT NOT NULL COMMENT '被关注者用户 ID（逻辑外键 → t_user.id）',
+    `is_read` TINYINT NOT NULL DEFAULT 0 COMMENT '被关注者是否已读该条关注通知：0 未读 / 1 已读',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '关注时间（用于过滤关注前旧帖与关注通知时间）',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_follower_followee` (`follower_id`, `followee_id`),
+    KEY `idx_followee` (`followee_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '关注关系表';
+
+-- 关注动态已读记录表（R-4）：记录上次进入关注信息流的时间，用于计算小圈红点
+CREATE TABLE IF NOT EXISTS `t_follow_feed_read` (
+    `user_id` BIGINT NOT NULL COMMENT '用户 ID（逻辑外键 → t_user.id）',
+    `last_read_at` DATETIME NOT NULL COMMENT '上次进入关注信息流的时间',
+    `last_read_post_id` BIGINT DEFAULT NULL COMMENT '上次进入关注流时库中最大帖子 ID（同秒内新帖去重，避免漏计红点）',
+    PRIMARY KEY (`user_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '关注动态已读记录表';
+
+-- 私信会话表（R-3）：有序用户对唯一，含双方未读冗余计数
+CREATE TABLE IF NOT EXISTS `t_conversation` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '会话 ID',
+    `low_user_id` BIGINT NOT NULL COMMENT '参与者中较小的用户 ID（逻辑外键 → t_user.id）',
+    `high_user_id` BIGINT NOT NULL COMMENT '参与者中较大的用户 ID（逻辑外键 → t_user.id）',
+    `last_message_id` BIGINT DEFAULT NULL COMMENT '最后一条消息 ID',
+    `last_message_preview` VARCHAR(255) DEFAULT NULL COMMENT '最后一条消息摘要',
+    `last_message_at` DATETIME DEFAULT NULL COMMENT '最后一条消息时间（会话列表排序依据）',
+    `low_unread` INT NOT NULL DEFAULT 0 COMMENT 'low_user_id 的未读消息数',
+    `high_unread` INT NOT NULL DEFAULT 0 COMMENT 'high_user_id 的未读消息数',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_pair` (`low_user_id`, `high_user_id`),
+    KEY `idx_high_last` (`high_user_id`, `last_message_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '私信会话表';
+
+-- 私信消息表（R-3）：仅好友可发送，纯文本 1–500 字
+CREATE TABLE IF NOT EXISTS `t_private_message` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '消息 ID',
+    `conversation_id` BIGINT NOT NULL COMMENT '所属会话（逻辑外键 → t_conversation.id）',
+    `sender_id` BIGINT NOT NULL COMMENT '发送者用户 ID',
+    `receiver_id` BIGINT NOT NULL COMMENT '接收者用户 ID',
+    `content` VARCHAR(500) NOT NULL COMMENT '纯文本消息内容（去除首尾空白后 1–500 字）',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发送时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_conversation_id` (`conversation_id`, `id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '私信消息表';

@@ -83,6 +83,29 @@ public class PostController {
     }
 
     /**
+     * 分页查询当前用户关注的用户发布的帖子（关注信息流），请求开始时清零小圈红点。
+     *
+     * @param pageNum 页码，小于 1 时修正为 1
+     * @param pageSize 每页条数，小于 1 时修正为 20，大于 50 时修正为 50
+     * @return 关注信息流分页结果
+     */
+    @GetMapping("/following")
+    public Result<PageResult<PostResponse>> followingPostList(
+            @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
+            @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
+        if (pageNum < 1) {
+            pageNum = 1;
+        }
+        if (pageSize < 1) {
+            pageSize = 20;
+        }
+        if (pageSize > 50) {
+            pageSize = 50;
+        }
+        return Result.success(postService.followingPostList(pageNum, pageSize));
+    }
+
+    /**
      * 查询单条帖子详情；评论列表由独立接口获取。
      *
      * @param id 帖子 ID

@@ -35,6 +35,27 @@ public interface PostService {
     PageResult<PostResponse> postList(boolean mine, int pageNum, int pageSize);
 
     /**
+     * 分页查询指定用户发布的帖子，按发布时间倒序。
+     *
+     * @param userId 目标用户 ID，用户不存在时返回 404
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页条数
+     * @return 该用户帖子的分页结果，含当前用户点赞状态
+     */
+    PageResult<PostResponse> listPostsByUser(Long userId, int pageNum, int pageSize);
+
+    /**
+     * 分页查询当前用户关注的用户发布的帖子，按发布时间倒序。
+     *
+     * <p>请求开始时先记录关注流已读时间（小圈红点清零）；关注列表为空时返回空页。</p>
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页条数
+     * @return 关注信息流分页结果，含当前用户点赞状态
+     */
+    PageResult<PostResponse> followingPostList(int pageNum, int pageSize);
+
+    /**
      * 查询单条帖子详情，供帖子详情页使用。
      *
      * <p>帖子对全体登录用户可见，不做作者归属限制；仅按 ID 取数并回填当前用户点赞状态。</p>

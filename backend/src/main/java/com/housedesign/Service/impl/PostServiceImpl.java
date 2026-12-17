@@ -2,6 +2,7 @@ package com.housedesign.Service.impl;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.housedesign.Service.FollowService;
 import com.housedesign.Service.PostService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.BusinessException;
@@ -57,6 +59,8 @@ public class PostServiceImpl implements PostService {
     private final PostCommentMapper postCommentMapper;
     /** 评论点赞关系 Mapper。 */
     private final CommentLikeMapper commentLikeMapper;
+    /** 关注服务，用于关注信息流查询关注对象并记录已读时间。 */
+    private final FollowService followService;
 
     /**
      * 将帖子实体转换为响应体。
@@ -222,6 +226,68 @@ public class PostServiceImpl implements PostService {
         // 4. 返回总数 + 当前页数据
         log.info("帖子列表查询完成：userId={}, total={}, pageCount={}", userId, page.getTotal(), records.size());
         return new PageResult<>(page.getTotal(), records);
+    }
+
+    /**
+     * 把当前页帖子批量装配为响应体：一次批量查作者、一次批量查当前用户点赞态，避免 N+1。
+     *
+     * @param page 帖子分页结果
+     * @param viewerId 当前登录用户 ID
+     * @return 帖子分页响应
+     */
+    private PageResult<PostResponse> toPostPage(Page<Post> page, Long viewerId) {
+        List<Post> pagePosts = page.getRecords();
+        if (pagePosts.isEmpty()) {
+            return new PageResult<>(page.getTotal(), List.of());
+        }
+        Set<Long> authorIds = pagePosts.stream().map(Post::getUserId).collect(Collectors.toSet());
+        Map<Long, User> authorMap = userMapper.selectBatchIds(authorIds).stream()
+                .collect(Collectors.toMap(User::getId, u -> u));
+        Set<Long> likedPostIds = postLikeMapper.selectList(new LambdaQueryWrapper<PostLike>()
+                .eq(PostLike::getUserId, viewerId)
+                .in(PostLike::getPostId, pagePosts.stream().map(Post::getId).toList()))
+                .stream().map(PostLike::getPostId).collect(Collectors.toSet());
+        List<PostResponse> records = pagePosts.stream()
+                .map(post -> toResponse(post, authorMap.get(post.getUserId()), likedPostIds.contains(post.getId())))
+                .toList();
+        return new PageResult<>(page.getTotal(), records);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public PageResult<PostResponse> listPostsByUser(Long userId, int pageNum, int pageSize) {
+        Long me = UserContext.getUserId();
+        if (userMapper.selectById(userId) == null) {
+            throw new BusinessException(404, "用户不存在");
+        }
+        Page<Post> page = postMapper.selectPage(new Page<>(pageNum, pageSize),
+                new LambdaQueryWrapper<Post>()
+                        .eq(Post::getUserId, userId)
+                        .orderByDesc(Post::getCreatedAt)
+                        .orderByDesc(Post::getId));
+        return toPostPage(page, me);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public PageResult<PostResponse> followingPostList(int pageNum, int pageSize) {
+        Long me = UserContext.getUserId();
+        // 请求开始时记录已读时间，本次返回之后新发布的帖子才会再次触发红点
+        followService.markFeedRead();
+        List<Long> followingIds = followService.listFollowingIds(me);
+        if (followingIds.isEmpty()) {
+            return new PageResult<>(0, List.of());
+        }
+        Page<Post> page = postMapper.selectPage(new Page<>(pageNum, pageSize),
+                new LambdaQueryWrapper<Post>()
+                        .in(Post::getUserId, followingIds)
+                        .orderByDesc(Post::getCreatedAt)
+                        .orderByDesc(Post::getId));
+        return toPostPage(page, me);
     }
 
     /**
