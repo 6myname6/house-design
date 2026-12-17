@@ -47,5 +47,15 @@ app:
       # 生产密码无默认值：缺失直接启动失败
       username: ${PG_USERNAME:postgres}
       password: ${PG_PASSWORD}
+  feed:
+    # 生产显式注入推/拉阈值，缺失沿用 application.yml 默认值 100000；可按容量调整
+    fanout-threshold: ${FEED_FANOUT_THRESHOLD:100000}
+
+# RocketMQ（C-13）：生产必须显式注入 NameServer 地址，缺失启动失败
+rocketmq:
+  name-server: ${ROCKETMQ_NAME_SERVER}
+  producer:
+    group: house-design-producer
+    send-message-timeout: 3000
 
    

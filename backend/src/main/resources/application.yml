@@ -157,6 +157,34 @@ app:
     daily-limit: 10
     daily-window-seconds: 86400
 
+  # 高并发动态流与点赞计数（C-13）
+  feed:
+    # 推/拉分发阈值：发帖时粉丝数超过该值走读扩散（PULL），否则写扩散（PUSH）
+    fanout-threshold: ${FEED_FANOUT_THRESHOLD:100000}
+    # 单用户收件箱 ZSet 保留的最大帖子数，超出裁剪最旧
+    inbox-max-size: ${FEED_INBOX_MAX_SIZE:1000}
+    # 关注时回填作者近期帖子条数（仅普通作者 PUSH；大 V 走读扩散天然可见历史帖）
+    backfill-post-limit: ${FEED_BACKFILL_POST_LIMIT:50}
+    # 扇出消费端每次分页拉取粉丝数量
+    fanout-page-size: ${FEED_FANOUT_PAGE_SIZE:500}
+    # outbox SENT 状态超时未完成视为可能丢消息，中继重发（秒）
+    outbox-sent-timeout-seconds: ${FEED_OUTBOX_SENT_TIMEOUT_SECONDS:60}
+    # outbox 最大重试次数，超过置 FAILED 并告警
+    outbox-max-retry: ${FEED_OUTBOX_MAX_RETRY:10}
+    # 点赞计数延迟回写 RocketMQ 延迟级别（默认 3 对应 10s）
+    like-flush-delay-level: ${FEED_LIKE_FLUSH_DELAY_LEVEL:3}
+    # 点赞计数定时对账周期（毫秒）
+    like-reconcile-interval-ms: ${FEED_LIKE_RECONCILE_INTERVAL_MS:60000}
+    # 对账热帖扫描窗口（小时）
+    reconcile-hot-window-hours: ${FEED_RECONCILE_HOT_WINDOW_HOURS:24}
+
+# RocketMQ（C-13 高并发动态流：扇出普通消息 / 点赞关系顺序消息 / 计数延迟回写）
+rocketmq:
+  name-server: ${ROCKETMQ_NAME_SERVER:localhost:9876}
+  producer:
+    group: house-design-producer
+    send-message-timeout: 3000
+
 # MyBatis-Plus 配置
 mybatis-plus:
   configuration:

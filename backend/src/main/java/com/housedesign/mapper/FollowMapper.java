@@ -1,5 +1,7 @@
 package com.housedesign.mapper;
 
+import java.util.List;
+
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -33,4 +35,21 @@ public interface FollowMapper extends BaseMapper<Follow> {
             + "     OR p.created_at > r.last_read_at "
             + "     OR (p.created_at = r.last_read_at AND p.id > COALESCE(r.last_read_post_id, 0)))")
     long countFeedUnread(@Param("userId") Long userId);
+
+    /**
+     * 按粉丝 ID 游标分页查询指定作者的粉丝列表（C-13 扇出消费端使用）。
+     *
+     * <p>走 idx_followee_follower (followee_id, follower_id) 索引，按 follower_id 升序返回，
+     * 每批从上次最大 follower_id 之后继续，支持断点续跑。</p>
+     *
+     * @param followeeId 作者用户 ID
+     * @param afterFollowerId 粉丝分页游标（返回 follower_id 大于该值的记录）
+     * @param limit 单批最大条数
+     * @return 粉丝用户 ID 列表（升序）
+     */
+    @Select("SELECT follower_id FROM t_follow WHERE followee_id = #{followeeId} "
+            + "AND follower_id > #{afterFollowerId} ORDER BY follower_id LIMIT #{limit}")
+    List<Long> selectFollowerIdsPage(@Param("followeeId") Long followeeId,
+            @Param("afterFollowerId") long afterFollowerId,
+            @Param("limit") int limit);
 }

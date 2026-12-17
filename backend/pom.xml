@@ -113,10 +113,17 @@
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
-        <!-- redis：登录失败计数限流（incr 原子自增+expire 自动过期） -->
+        <!-- redis：登录失败计数限流（incr 原子自增+expire 自动过期）、高并发 Feed 收件箱与点赞计数（C-13） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
+        <!-- RocketMQ：高并发动态流扇出（普通消息）、点赞关系有序落库（顺序消息）、计数延迟回写（延迟消息），C-13 -->
+        <dependency>
+            <groupId>org.apache.rocketmq</groupId>
+            <artifactId>rocketmq-spring-boot-starter</artifactId>
+            <version>2.3.1</version>
         </dependency>
 
         <!-- LangChain4j：OpenAI 兼容协议的模型接入层（百炼 Qwen3-VL-Plus 通过 base-url 兼容接入），

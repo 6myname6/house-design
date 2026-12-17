@@ -39,6 +39,10 @@ public class Post {
     /** 评论数（冗余计数器，DB 默认 0） */
     private Integer commentCount;
 
+    /** 分发模式（C-13）：0=PUSH 写扩散 1=PULL 读扩散，发帖时判定并固化 */
+    @TableField("delivery_mode")
+    private Integer deliveryMode;
+
     /** 创建时间 */
     @TableField("created_at")
     private LocalDateTime createdAt;

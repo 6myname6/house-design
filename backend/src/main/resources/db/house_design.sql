@@ -62,10 +62,12 @@ CREATE TABLE IF NOT EXISTS `t_post` (
     `images` TEXT DEFAULT NULL COMMENT '图片 URL 列表（JSON 字符串 ↔ List<String>）',
     `like_count` INT NOT NULL DEFAULT 0 COMMENT '点赞数（冗余计数器）',
     `comment_count` INT NOT NULL DEFAULT 0 COMMENT '评论数（冗余计数器）',
+    `delivery_mode` TINYINT NOT NULL DEFAULT 0 COMMENT '分发模式（C-13）：0=PUSH写扩散 1=PULL读扩散',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
-    KEY `idx_user_id` (`user_id`)
+    KEY `idx_user_id` (`user_id`),
+    KEY `idx_user_mode_created` (`user_id`, `delivery_mode`, `created_at`, `id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '帖子表';
 
 -- 帖子评论表（两级：parent_id NULL=顶层评论，非NULL=回复某条评论）
@@ -91,7 +93,8 @@ CREATE TABLE IF NOT EXISTS `t_post_like` (
     `user_id` BIGINT NOT NULL COMMENT '点赞用户（逻辑外键 → t_user.id）',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '点赞时间',
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_post_user` (`post_id`, `user_id`)
+    UNIQUE KEY `uk_post_user` (`post_id`, `user_id`),
+    KEY `idx_user_id` (`user_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '帖子点赞表';
 
 -- 评论点赞表（独立于帖子点赞，仅存评论的点赞）
@@ -207,7 +210,8 @@ CREATE TABLE IF NOT EXISTS `t_follow` (
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '关注时间（用于过滤关注前旧帖与关注通知时间）',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_follower_followee` (`follower_id`, `followee_id`),
-    KEY `idx_followee` (`followee_id`)
+    KEY `idx_followee` (`followee_id`),
+    KEY `idx_followee_follower` (`followee_id`, `follower_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '关注关系表';
 
 -- 关注动态已读记录表（R-4）：记录上次进入关注信息流的时间，用于计算小圈红点
@@ -246,3 +250,21 @@ CREATE TABLE IF NOT EXISTS `t_private_message` (
     PRIMARY KEY (`id`),
     KEY `idx_conversation_id` (`conversation_id`, `id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '私信消息表';
+
+-- 发帖扇出任务表（C-13）：与帖子同事务登记，仅 PUSH 帖子；记录消费进度支持断点续跑
+CREATE TABLE IF NOT EXISTS `t_feed_outbox` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `post_id` BIGINT NOT NULL COMMENT '帖子 ID（逻辑外键 → t_post.id）',
+    `author_id` BIGINT NOT NULL COMMENT '作者用户 ID（逻辑外键 → t_user.id）',
+    `delivery_mode` TINYINT NOT NULL DEFAULT 0 COMMENT '分发模式快照：0=PUSH 1=PULL',
+    `status` TINYINT NOT NULL DEFAULT 0 COMMENT '任务状态：0=PENDING 1=SENT 2=DONE 3=FAILED',
+    `cursor_follower_id` BIGINT NOT NULL DEFAULT 0 COMMENT '已处理到的粉丝分页游标（本批最大 follower_id）',
+    `retry_count` INT NOT NULL DEFAULT 0 COMMENT '已重试次数',
+    `next_retry_at` DATETIME DEFAULT NULL COMMENT '下次允许重试时间',
+    `last_error` VARCHAR(512) DEFAULT NULL COMMENT '最近一次失败原因（截断，不含敏感信息）',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_post_id` (`post_id`),
+    KEY `idx_status_next_retry` (`status`, `next_retry_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '发帖扇出任务表';

@@ -41,6 +41,10 @@ services:
       PG_USERNAME: ${PG_USERNAME:-postgres}
       PG_PASSWORD: ${PG_PASSWORD:?PG_PASSWORD is required}
       PG_DATABASE: ${PG_DATABASE:-kb_vector}
+      # RocketMQ（C-13 高并发动态流：扇出 / 点赞顺序消息 / 计数延迟回写）
+      ROCKETMQ_NAME_SERVER: rocketmq-namesrv:9876
+      # 推/拉分发阈值：作者发帖时粉丝数超过该值走读扩散（PULL）
+      FEED_FANOUT_THRESHOLD: ${FEED_FANOUT_THRESHOLD:-100000}
     depends_on:
       mysql:
         condition: service_healthy
@@ -48,6 +52,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      rocketmq-broker:
+        condition: service_started
     healthcheck:
       # 探活真实业务健康（actuator 聚合 MySQL/Redis 连通性），而非仅进程存活
       test: [ "CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health | grep -q '\"status\":\"UP\"' || exit 1" ]
@@ -128,7 +134,41 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
+  # RocketMQ NameServer（C-13）：Topic/路由注册中心，供 backend 与 broker 访问
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.3.1
+    environment:
+      TZ: Asia/Shanghai
+    command: [ "sh", "mqnamesrv" ]
+    ports:
+      - "9876:9876"
+    volumes:
+      - rocketmq-namesrv-logs:/home/rocketmq/logs
+    logging: *default-logging
+    restart: unless-stopped
+
+  # RocketMQ Broker（C-13）：普通消息（Feed 扇出）、顺序消息（点赞关系）、延迟消息（计数回写）
+  rocketmq-broker:
+    image: apache/rocketmq:5.3.1
+    environment:
+      TZ: Asia/Shanghai
+    command: [ "sh", "mqbroker", "-n", "rocketmq-namesrv:9876", "-c", "/home/rocketmq/conf/broker.conf" ]
+    ports:
+      - "10911:10911"
+      - "10909:10909"
+    volumes:
+      - ./rocketmq/broker.conf:/home/rocketmq/conf/broker.conf:ro
+      - rocketmq-broker-store:/home/rocketmq/store
+      - rocketmq-broker-logs:/home/rocketmq/logs
+    depends_on:
+      - rocketmq-namesrv
+    logging: *default-logging
+    restart: unless-stopped
+
 volumes:
   mysql-data:
   redis-data:
   pg-data:
+  rocketmq-broker-store:
+  rocketmq-namesrv-logs:
+  rocketmq-broker-logs:
