@@ -46,7 +46,7 @@ description: "Task list for 关注、好友与好友私信"
 
 **Purpose**: 4 张新表、实体/Mapper、DTO 与前端路由/API 骨架，必须先于任何用户故事完成。
 
-- [ ] T005 在 `backend/src/main/resources/db/house_design.sql` 末尾追加 4 张表 `CREATE TABLE IF NOT EXISTS` DDL，字段/索引/约束严格对齐 `data-model.md`（`t_follow.uk_follower_followee` 与 `is_read TINYINT NOT NULL DEFAULT 0`、`t_follow_feed_read.user_id` 主键 + `last_read_post_id` 同秒水位、`t_conversation.uk_pair` 与 `low_unread/high_unread`、`t_private_message.content VARCHAR(500) NOT NULL` 与 `idx_conversation_id`）；本地库已执行增量 DDL 与 `ALTER TABLE t_follow_feed_read ADD COLUMN last_read_post_id`，部署库待执行
+- [x] T005 在 `backend/src/main/resources/db/house_design.sql` 末尾追加 4 张表 `CREATE TABLE IF NOT EXISTS` DDL，字段/索引/约束严格对齐 `data-model.md`（`t_follow.uk_follower_followee` 与 `is_read TINYINT NOT NULL DEFAULT 0`、`t_follow_feed_read.user_id` 主键 + `last_read_post_id` 同秒水位、`t_conversation.uk_pair` 与 `low_unread/high_unread`、`t_private_message.content VARCHAR(500) NOT NULL` 与 `idx_conversation_id`）；本地库与云端部署库均已执行同段增量 DDL
 - [x] T006 [P] 新建实体 `backend/src/main/java/com/housedesign/entity/Follow.java`、`FollowFeedRead.java`、`Conversation.java`、`PrivateMessage.java`，字段与 `data-model.md` 逐字对应，类与字段注释齐全
 - [x] T007 [P] 新建 Mapper `backend/src/main/java/com/housedesign/mapper/FollowMapper.java`（含按 `data-model.md` 语义统计关注动态未读的 `@Select` 方法）、`FollowFeedReadMapper.java`、`ConversationMapper.java`、`PrivateMessageMapper.java`
 - [x] T008 [P] 新建请求 DTO `backend/src/main/java/com/housedesign/dto/request/SendMessageRequest.java`：`content` 使用 `@NotBlank` + `@Size(max=500)`，约束对齐 `data-model.md` `t_private_message.content`
@@ -104,9 +104,9 @@ description: "Task list for 关注、好友与好友私信"
   - `getConversation(peerId, pageNum, pageSize)`：校验对方存在 404 / 非本人 400；清零本人未读计数；按页返回消息（page 1 为最新一页，页内按时间正序）；无会话返回空消息
   - `sendMessage(peerId, SendMessageRequest)`：`@Transactional` 校验好友（否则 400「仅好友之间可以私信」）/存在/非本人；查或创建会话（有序用户对，捕获 `DuplicateKeyException` 后重查）；插入消息；原子更新 `last_message_*` 与接收方未读 +1；返回 `PrivateMessageResponse`
 - [x] T026 [US3] 新建 `backend/src/main/java/com/housedesign/controller/MessageController.java`：`GET /api/conversations`、`GET /api/conversations/{peerId}`、`POST /api/conversations/{peerId}/messages`（`@RequestBody @Valid SendMessageRequest`）；Controller 仅收参/夹紧分页/委派/包 `Result`
-- [ ] T027 [P] [US3] 新建 `frontend/src/views/Messages.vue`：顶部 Tab「会话」/「好友」/「关注通知」（支持 `?tab=friends|follows` 初始定位）；会话列表展示头像昵称、最后消息摘要、时间、未读数，点击进入 `/messages/{peerId}`；好友列表展示好友并可直接「发私信」；「关注通知」Tab 调用 `listFollowNotifications` 展示「xxx 关注了你」+ 关注时间 + 回关按钮，进入该 Tab 后刷新 `notification` store（`followUnread` 清零）；空态/加载/错误重试；进入页面与轮询后刷新 `notification` store
-- [ ] T028 [P] [US3] 新建 `frontend/src/views/Chat.vue`：读取 `route.params.peerId` 调 `getConversation` 加载历史（页内正序，自己消息靠右、对方靠左，纯文本插值渲染）；输入框发送（空白禁用、`maxlength=500`，发送成功追加消息并清空，失败保留草稿）；`friend=false` 时禁用输入并提示「对方已不是你的好友」；「加载更早」翻页；每 5 秒轮询最新一页按 `id` 去重合并并刷新 `notification` store；返回消息列表入口
-- [ ] T029 [US3] 在 `frontend/src/views/Profile.vue` 新增「我的好友」入口跳转 `/messages?tab=friends`；确认 `Messages.vue`/`Chat.vue` 与 `UserProfile.vue`「发私信」入口联调可用
+- [x] T027 [P] [US3] 新建 `frontend/src/views/Messages.vue`：顶部 Tab「会话」/「好友」/「关注通知」（支持 `?tab=friends|follows` 初始定位）；会话列表展示头像昵称、最后消息摘要、时间、未读数，点击进入 `/messages/{peerId}`；好友列表展示好友并可直接「发私信」；「关注通知」Tab 调用 `listFollowNotifications` 展示「xxx 关注了你」+ 关注时间 + 回关按钮，进入该 Tab 后刷新 `notification` store（`followUnread` 清零）；空态/加载/错误重试；进入页面与轮询后刷新 `notification` store
+- [x] T028 [P] [US3] 新建 `frontend/src/views/Chat.vue`：读取 `route.params.peerId` 调 `getConversation` 加载历史（页内正序，自己消息靠右、对方靠左，纯文本插值渲染）；输入框发送（空白禁用、`maxlength=500`，发送成功追加消息并清空，失败保留草稿）；`friend=false` 时禁用输入并提示「对方已不是你的好友」；「加载更早」翻页；每 5 秒轮询最新一页按 `id` 去重合并并刷新 `notification` store；返回消息列表入口
+- [x] T029 [US3] 在 `frontend/src/views/Profile.vue` 新增「我的好友」入口跳转 `/messages?tab=friends`；确认 `Messages.vue`/`Chat.vue` 与 `UserProfile.vue`「发私信」入口联调可用
 
 **Checkpoint**: 好友私信闭环可独立演示（未读在会话列表与聊天页可见）
 
@@ -120,8 +120,8 @@ description: "Task list for 关注、好友与好友私信"
 
 - [x] T030 [US4] 在 `FollowService.java` 与 `FollowServiceImpl.java` 新增 `countFeedUnread()`（按 `t_follow.created_at` 与 `t_follow_feed_read.last_read_at` 统计未读，排除本人帖子）与 `markFeedRead()`（upsert `last_read_at`）；在 `PostService.java` 与 `PostServiceImpl.java` 新增 `followingPostList(pageNum, pageSize)`（先 `markFeedRead()`，再按关注用户集合分页查询帖子并复用 `toResponse` 与批量点赞态，空关注返回空页）
 - [x] T031 [US4] 在 `backend/src/main/java/com/housedesign/controller/PostController.java` 新增 `GET /api/posts/following`；新建 `backend/src/main/java/com/housedesign/controller/NotificationController.java`：`GET /api/notifications/summary` 聚合 `followUnread`（`FollowService.countFollowUnread()`）、`feedUnread` 与 `messageUnread`（`MessageService` 新增 `countUnreadTotal()`），`GET /api/notifications/follows` 调 `FollowService.listFollowNotifications(pageNum, pageSize)` 返回 `PageResult<FollowNotificationResponse>`（请求即置已读）
-- [ ] T032 [US4] 在 `frontend/src/layout/TabBar.vue` 新增「消息」导航项（`/messages`，未读数角标取 `notification.totalUnread = messageUnread + followUnread`）与「小圈」导航红点（`feedUnread > 0`）；挂载时立即刷新 `notification` store，并每 10–15 秒及路由切换时刷新（卸载时清理定时器）
-- [ ] T033 [US4] 在 `frontend/src/api/post.js` 新增 `listFollowingPosts(pageNum, pageSize)`；在 `frontend/src/views/Community.vue` 新增「全部 / 关注」Tab 切换：「关注」Tab 调用 `listFollowingPosts` 并复用现有帖子卡片/分页/评论交互，加载完成后刷新 `notification` store（红点清零）；「全部」Tab 行为与既有逻辑不变
+- [x] T032 [US4] 在 `frontend/src/layout/TabBar.vue` 新增「消息」导航项（`/messages`，未读数角标取 `notification.totalUnread = messageUnread + followUnread`）与「小圈」导航红点（`feedUnread > 0`）；挂载时立即刷新 `notification` store，并每 10–15 秒及路由切换时刷新（卸载时清理定时器）
+- [x] T033 [US4] 在 `frontend/src/api/post.js` 新增 `listFollowingPosts(pageNum, pageSize)`；在 `frontend/src/views/Community.vue` 新增「全部 / 关注」Tab 切换：「关注」Tab 调用 `listFollowingPosts` 并复用现有帖子卡片/分页/评论交互，加载完成后刷新 `notification` store（红点清零）；「全部」Tab 行为与既有逻辑不变
 
 **Checkpoint**: 关注动态红点与关注信息流闭环可演示
 
@@ -131,10 +131,10 @@ description: "Task list for 关注、好友与好友私信"
 
 **Purpose**: 安全复核、构建验证与端到端冒烟。
 
-- [ ] T034 [P] 安全与边界自查：确认新接口全部经 `JwtInterceptor`；会话/消息按参与者校验、非参与者统一 404；关注自己/私信自己/空白超长消息/非好友发送均返回明确业务错误；日志只含 `userId/peerId/messageId` 不含消息正文与敏感信息；前端消息按纯文本插值；无新增依赖与硬编码密钥
+- [x] T034 [P] 安全与边界自查：确认新接口全部经 `JwtInterceptor`；会话/消息按参与者校验、非参与者统一 404；关注自己/私信自己/空白超长消息/非好友发送均返回明确业务错误；日志只含 `userId/peerId/messageId` 不含消息正文与敏感信息；前端消息按纯文本插值；无新增依赖与硬编码密钥
 - [x] T035 后端验证：`cwd=backend` 执行 `mvn clean test`，修复编译/测试问题（报 `NoClassDefFoundError` 时先 `mvn clean compile`）
-- [ ] T036 前端验证：`cwd=frontend` 执行 `npm run build`
-- [ ] T037 按 [quickstart.md](./quickstart.md) 完成双账号端到端冒烟（关注/好友/私信/红点/越权/边界/存量回归），在交付说明中写明结果；同步更新 `docs/TODO.md` 状态与 `docs/部署文档.md` 变更记录
+- [x] T036 前端验证：`cwd=frontend` 执行 `npm run build`
+- [x] T037 按 [quickstart.md](./quickstart.md) 完成双账号端到端冒烟（关注/好友/私信/红点/越权/边界/存量回归），在交付说明中写明结果；同步更新 `docs/TODO.md` 状态与 `docs/部署文档.md` 变更记录
 
 ---
 

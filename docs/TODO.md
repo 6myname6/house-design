@@ -308,12 +308,12 @@
 > 澄清结论：互关自动成为好友、取关自动解除好友；红点为小圈导航红点 + 小圈新增「关注」信息流，进入即清零；增量需求（R-5）：被关注者收到关注通知（复用 `t_follow.is_read`，消息入口未读角标 = 私信未读 + 关注通知未读，消息中心新增「关注通知」Tab）。
 
 - [x] **Phase 1 文档先行**：需求文档 §3.8（R-1~R-5）、接口文档 §9（13 接口三段式 + 9.14 数据结构）、数据库设计 §15–§18（4 张新表 + ER 图）、部署文档变更记录
-- [ ] **Phase 2 Foundational**：4 张表 DDL（`house_design.sql` 已追加，本地库已执行增量 DDL；部署库待执行）、实体/Mapper/DTO（后端已完成）、前端 `api/social.js`/`api/message.js`/路由/`stores/notification.js`（已完成）
+- [x] **Phase 2 Foundational**：4 张表 DDL（`house_design.sql` 已追加，本地库与云端部署库均已执行增量 DDL，含 `last_read_post_id`）、实体/Mapper/DTO、前端 `api/social.js`/`api/message.js`/路由/`stores/notification.js` 均已完成
 - [x] **Phase 3（US1 关注）**：`FollowService` + `SocialController` + 用户帖子列表 + `UserProfile.vue` + 作者跳转/Profile 入口（2026-12-17 后端接口已实现）
 - [x] **Phase 4（US2 好友 + R-5 关注通知）**：互关自动好友、好友列表接口 + 主页好友态与「发私信」入口；`follow` 写入 `is_read=0`、关注通知列表/未读数接口（2026-12-17 后端接口已实现）
-- [ ] **Phase 5（US3 私信 + 关注通知 UI）**：`MessageService` + `MessageController` 已完成（会话列表/会话详情/发送私信/未读汇总）；`Messages.vue`（会话/好友/关注通知 Tab）/`Chat.vue`（5s 轮询、未读清零）仍为占位页
-- [ ] **Phase 6（US4 红点）**：关注流接口 `GET /api/posts/following` 与通知汇总/关注通知接口已完成；TabBar 红点/消息角标 + 小圈「关注」Tab 待前端实现
-- [ ] **Phase 7 收尾**：安全自查与 `mvn clean test` 已通过（24 项测试全绿）；后端接口级双账号冒烟已通过（54 项全绿，含关注通知/好友/私信/红点同秒边界）；前端页面冒烟待 `Messages.vue`/`Chat.vue` 实现后按 quickstart.md 执行
+- [x] **Phase 5（US3 私信 + 关注通知 UI）**：`MessageService` + `MessageController` + `Messages.vue`（会话/好友/关注通知 Tab）+ `Chat.vue`（5s 轮询、未读清零、加载更早）+ Profile「我的好友」入口已完成
+- [x] **Phase 6（US4 红点）**：关注流接口 `GET /api/posts/following`、通知汇总/关注通知接口、TabBar「消息」导航项 + 未读角标（私信 + 关注通知）+ 12s 轮询、TabBar「小圈」红点（`feedUnread > 0`）与小圈「全部 / 关注」Tab（进入关注流即清零红点）均已完成
+- [x] **Phase 7 收尾**：安全自查、`mvn clean test`（24 项全绿）与 `npm run build` 已通过；后端接口级双账号冒烟 54 项全绿；前端页面级双账号冒烟已按 quickstart.md 通过（登录切换、作者主页关注/取关、我的页统计与关注列表、关注通知回关与角标清零、会话列表/聊天发送回复/未读清零、好友解除后非好友只读提示、互关恢复后可发送、小圈关注 Tab 与导航红点清零及刷新不复现）；测试账号与数据已清理
 
 ## 代码审查第三批：3D 生成链路稳定性（✅ 2026-10-13 完成，修复计划第 9–12 项）
 
