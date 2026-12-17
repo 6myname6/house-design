@@ -80,7 +80,7 @@
       </div>
     </section>
 
-    <!-- 社交关系入口：关注 / 粉丝 -->
+    <!-- 社交关系入口：关注 / 粉丝 / 好友 -->
     <div v-if="userStore.userInfo?.id" class="setting-list">
       <router-link :to="`/users/${userStore.userInfo.id}?tab=following`" class="setting-link">
         <span class="setting-label">我的关注</span>
@@ -88,6 +88,10 @@
       </router-link>
       <router-link :to="`/users/${userStore.userInfo.id}?tab=followers`" class="setting-link">
         <span class="setting-label">我的粉丝</span>
+        <span class="setting-arrow" aria-hidden="true">→</span>
+      </router-link>
+      <router-link to="/messages?tab=friends" class="setting-link">
+        <span class="setting-label">我的好友</span>
         <span class="setting-arrow" aria-hidden="true">→</span>
       </router-link>
     </div>

@@ -18,6 +18,18 @@
       >
         <span class="nav-index">{{ String(i + 1).padStart(2, '0') }}</span>
         <span class="nav-label">{{ t.label }}</span>
+        <span
+          v-if="t.path === '/community' && notification.feedUnread > 0"
+          class="nav-dot"
+          aria-label="有新的关注动态"
+        ></span>
+        <span
+          v-if="t.path === '/messages' && notification.totalUnread > 0"
+          class="nav-badge"
+          :aria-label="`${notification.totalUnread} 条未读消息`"
+        >
+          {{ badgeText }}
+        </span>
       </router-link>
     </nav>
 
@@ -29,23 +41,57 @@
 </template>
 
 <script setup>
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useNotificationStore } from '../stores/notification'
 
 const route = useRoute()
+const notification = useNotificationStore()
 
-// 01 首页 / 02 小圈 / 03 问问AI / 04 知识库 / 05 我的
+// 01 首页 / 02 小圈 / 03 问问AI / 04 知识库 / 05 消息 / 06 我的
 const tabs = [
   { path: '/projects', label: '首页' },
   { path: '/community', label: '小圈' },
   { path: '/ai-chat', label: '问问AI' },
   { path: '/knowledge', label: '知识库' },
+  { path: '/messages', label: '消息' },
   { path: '/profile', label: '我的' }
 ]
+
+/** 消息入口未读角标（私信未读 + 关注通知未读），超过 99 显示 99+ */
+const badgeText = computed(() =>
+  notification.totalUnread > 99 ? '99+' : String(notification.totalUnread)
+)
+
+/** 角标轮询定时器句柄 */
+let pollTimer = null
+/** 角标轮询间隔（毫秒） */
+const POLL_INTERVAL = 12000
+
+onMounted(() => {
+  // 挂载立即刷新一次，之后定时轮询
+  notification.refresh()
+  pollTimer = setInterval(() => notification.refresh(), POLL_INTERVAL)
+})
+
+onUnmounted(() => {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+})
+
+// 路由切换时刷新角标，保证看完消息/通知后返回立即同步
+watch(
+  () => route.path,
+  () => notification.refresh()
+)
 
 function isActive(path) {
   // 二级页（详情等）保持所属导航高亮
   if (path === '/projects' && route.path.startsWith('/projects')) return true
   if (path === '/community' && route.path.startsWith('/community')) return true
+  if (path === '/messages' && route.path.startsWith('/messages')) return true
   return route.path === path
 }
 </script>
@@ -140,6 +186,26 @@ function isActive(path) {
 }
 .nav-item.active .nav-label {
   font-weight: var(--hd-font-weight-medium);
+}
+.nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--hd-radius-base);
+  background: var(--hd-primary-600);
+  color: var(--hd-on-primary);
+  font-family: var(--hd-font-mono);
+  font-size: var(--hd-text-overline);
+  line-height: var(--hd-text-overline-line);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.nav-dot {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--hd-radius-base);
+  background: var(--hd-primary-600);
 }
 
 /* 底部图注 */
