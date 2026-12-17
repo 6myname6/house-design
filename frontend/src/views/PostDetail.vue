@@ -35,10 +35,24 @@
     <template v-else-if="post">
       <article class="card">
         <header class="post-head">
-          <el-avatar :size="44" :src="post.authorAvatar || ''" class="post-avatar">
+          <el-avatar
+            :size="44"
+            :src="post.authorAvatar || ''"
+            class="post-avatar"
+            role="link"
+            tabindex="0"
+            @click="openAuthor"
+            @keyup.enter="openAuthor"
+          >
             {{ (post.authorName || '?').charAt(0) }}
           </el-avatar>
-          <div class="post-author">
+          <div
+            class="post-author"
+            role="link"
+            tabindex="0"
+            @click="openAuthor"
+            @keyup.enter="openAuthor"
+          >
             <div class="name">{{ post.authorName }}</div>
             <time class="time">{{ formatTime(post.createdAt) }}</time>
           </div>
@@ -207,6 +221,11 @@ function formatTime(t) {
 function goBack() {
   router.push('/community')
 }
+
+/** 点击作者头像/昵称进入作者公开主页 */
+function openAuthor() {
+  if (post.value?.userId) router.push(`/users/${post.value.userId}`)
+}
 </script>
 
 <style scoped>
@@ -245,6 +264,10 @@ function goBack() {
 .post-avatar {
   background: var(--hd-primary-600);
   color: var(--hd-on-primary);
+  cursor: pointer;
+}
+.post-author {
+  cursor: pointer;
 }
 .name {
   font-weight: var(--hd-font-weight-medium);

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { loginApi, registerApi, getMe, updateMe, emailLoginApi, logoutApi } from '../api/auth'
 import { getToken, setToken, removeToken, getUserIdFromToken } from '../utils/storage'
 import { useAiChatStore } from './aiChat'
+import { useNotificationStore } from './notification'
 
 export const useUserStore = defineStore('user', {
   state: () => ({
@@ -49,6 +50,7 @@ export const useUserStore = defineStore('user', {
       this.userInfo = null
       removeToken()
       useAiChatStore().reset()
+      useNotificationStore().reset()
     },
     // 登出：先请求后端把 token 拉黑（失败也吞掉），无论成败都清本地状态，保证退出闭环
     async logout() {
@@ -61,6 +63,7 @@ export const useUserStore = defineStore('user', {
       this.userInfo = null
       removeToken()
       useAiChatStore().reset()
+      useNotificationStore().reset()
     }
   }
 })

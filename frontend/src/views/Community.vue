@@ -39,10 +39,24 @@
     <div v-else class="post-list">
       <article v-for="p in posts" :key="p.id" class="post-card">
         <header class="post-head">
-          <el-avatar :size="40" :src="p.authorAvatar || ''" class="post-avatar">
+          <el-avatar
+            :size="40"
+            :src="p.authorAvatar || ''"
+            class="post-avatar"
+            role="link"
+            tabindex="0"
+            @click.stop="openUser(p)"
+            @keyup.enter.stop="openUser(p)"
+          >
             {{ (p.authorName || '?').charAt(0) }}
           </el-avatar>
-          <div class="post-author">
+          <div
+            class="post-author"
+            role="link"
+            tabindex="0"
+            @click.stop="openUser(p)"
+            @keyup.enter.stop="openUser(p)"
+          >
             <div class="name">{{ p.authorName }}</div>
             <time class="time">{{ formatTime(p.createdAt) }}</time>
           </div>
@@ -289,6 +303,11 @@ function openDetail(p) {
   router.push(`/posts/${p.id}`)
 }
 
+/* ---- 跳转作者主页 ---- */
+function openUser(p) {
+  if (p?.userId) router.push(`/users/${p.userId}`)
+}
+
 /* ---- 发表动态 ---- */
 function openPublish() {
   publishForm.content = ''
@@ -382,6 +401,10 @@ async function publish() {
 .post-avatar {
   background: var(--hd-primary-600);
   color: #fff;
+  cursor: pointer;
+}
+.post-author {
+  cursor: pointer;
 }
 .name {
   font-weight: var(--hd-font-weight-medium);

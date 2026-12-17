@@ -52,6 +52,24 @@ const routes = [
     component: () => import('../views/PostDetail.vue')
   },
   {
+    // 用户公开主页二级页：展示资料、帖子、关注/粉丝，并可关注/发私信
+    path: '/users/:id',
+    name: 'UserProfile',
+    component: () => import('../views/UserProfile.vue')
+  },
+  {
+    // 消息中心：会话列表 + 好友列表
+    path: '/messages',
+    name: 'Messages',
+    component: () => import('../views/Messages.vue')
+  },
+  {
+    // 与指定好友的聊天页（二级页）
+    path: '/messages/:peerId',
+    name: 'Chat',
+    component: () => import('../views/Chat.vue')
+  },
+  {
     path: '/ai-chat',
     name: 'AiChat',
     component: () => import('../views/AiChat.vue')

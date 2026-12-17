@@ -10,6 +10,25 @@
       <el-avatar :size="56" :src="displayAvatar" class="avatar">{{ initial }}</el-avatar>
       <div class="profile-info">
         <div class="nickname">{{ userStore.userInfo?.nickname || userStore.userInfo?.username || '…' }}</div>
+        <!-- 社交统计：点击进入对应列表页 -->
+        <div class="social-stats">
+          <router-link
+            v-if="userStore.userInfo?.id"
+            :to="`/users/${userStore.userInfo.id}?tab=following`"
+            class="stat-item"
+          >
+            <b class="stat-num">{{ socialStats.followingCount ?? '—' }}</b>
+            <span>关注</span>
+          </router-link>
+          <router-link
+            v-if="userStore.userInfo?.id"
+            :to="`/users/${userStore.userInfo.id}?tab=followers`"
+            class="stat-item"
+          >
+            <b class="stat-num">{{ socialStats.followerCount ?? '—' }}</b>
+            <span>粉丝</span>
+          </router-link>
+        </div>
         <ul class="meta-list">
           <li><span class="label">用户名</span>{{ userStore.userInfo?.username }}</li>
           <li><span class="label">昵称</span>{{ userStore.userInfo?.nickname || '-' }}</li>
@@ -61,6 +80,18 @@
       </div>
     </section>
 
+    <!-- 社交关系入口：关注 / 粉丝 -->
+    <div v-if="userStore.userInfo?.id" class="setting-list">
+      <router-link :to="`/users/${userStore.userInfo.id}?tab=following`" class="setting-link">
+        <span class="setting-label">我的关注</span>
+        <span class="setting-arrow" aria-hidden="true">→</span>
+      </router-link>
+      <router-link :to="`/users/${userStore.userInfo.id}?tab=followers`" class="setting-link">
+        <span class="setting-label">我的粉丝</span>
+        <span class="setting-arrow" aria-hidden="true">→</span>
+      </router-link>
+    </div>
+
     <!-- 账号设置入口 -->
     <div class="setting-list">
       <router-link to="/settings" class="setting-link">
@@ -105,9 +136,26 @@ import { ElMessage } from 'element-plus'
 import { useUserStore } from '../stores/user'
 import { uploadFile } from '../api/file'
 import { listPosts } from '../api/post'
+import { getUserProfile } from '../api/social'
 
 const router = useRouter()
 const userStore = useUserStore()
+
+/** 自己的关注数与粉丝数；null 表示尚未加载（展示占位符） */
+const socialStats = reactive({ followingCount: null, followerCount: null })
+
+/** 拉取自己的关注/粉丝统计（复用用户公开主页接口）；失败不阻塞页面 */
+async function loadSocialStats() {
+  const id = userStore.userInfo?.id
+  if (!id) return
+  try {
+    const res = await getUserProfile(id)
+    socialStats.followingCount = Number.isInteger(res?.followingCount) ? res.followingCount : 0
+    socialStats.followerCount = Number.isInteger(res?.followerCount) ? res.followerCount : 0
+  } catch {
+    // 统计是辅助信息，失败时保留占位符，不影响编辑资料与我的发布
+  }
+}
 
 const displayAvatar = computed(() => userStore.userInfo?.avatar || '')
 const initial = computed(() => {
@@ -142,6 +190,7 @@ async function loadMore() {
 
 onMounted(async () => {
   userStore.userInfo ?? (await userStore.fetchMe())
+  loadSocialStats()
   loading.value = true
   try {
     await loadMyPosts(1, false)
@@ -250,6 +299,30 @@ function formatTime(t) {
   font-size: var(--hd-text-h3);
   line-height: var(--hd-text-h3-line);
   font-weight: var(--hd-font-weight-medium);
+}
+.social-stats {
+  display: flex;
+  gap: var(--hd-space-2);
+  margin: 6px 0 8px;
+}
+.stat-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--hd-neutral-500);
+  text-decoration: none;
+  font-size: var(--hd-text-caption);
+  transition: color var(--hd-duration-fast) ease-out;
+}
+.stat-item:hover {
+  color: var(--hd-primary-700);
+}
+.stat-num {
+  color: var(--hd-ink);
+  font-family: var(--hd-font-mono);
+  font-size: var(--hd-text-body);
+  font-weight: var(--hd-font-weight-medium);
+  font-variant-numeric: tabular-nums;
 }
 .meta-list {
   list-style: none;
