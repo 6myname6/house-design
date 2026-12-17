@@ -344,17 +344,26 @@
   - 效果：N+1 次 SQL 降到 2 次
   - 位置：`backend/src/main/java/com/housedesign/Service/impl/PostServiceImpl.java` 的 `postList`
 
-## 高并发动态流与点赞计数架构（2026-12-17 立项，🚧 方案评审待办）
+## 高并发动态流与点赞计数架构（C-13，2026-12-17 立项，🚧 Phase 1 文档先行已完成）
 
 > 场景：大 V 一条动态送进千万粉丝收件箱，点赞数实时且不能丢。设计输入：Redis ZSet 做收件箱（score=发布时间）；INCR 做点赞计数先走缓存再异步落库；RocketMQ 扇出写（大 V 发帖投一条消息，消费端分页拉粉丝列表批量写 ZSet）；延迟消息定时回写计数 DB；顺序消息保证同一用户点赞/取消点赞有序；推拉结合——普通用户写扩散（推）、超大 V 读扩散（拉），阈值按粉丝量动态定；INCR 与 DB 不一致靠定时对账，最终以 DB 为准。
-> 说明：当前项目技术栈为单机 MySQL + Redis（无 RocketMQ），本项先沉淀架构评审/面试口径，真落地需单独立项并新增中间件与配置中心。
+> 规格与任务：`specs/003-feed-fanout-like-counter/`（spec.md / plan.md / research.md / data-model.md / contracts/feed-api.md / contracts/mq-events.md / quickstart.md / tasks.md）；接口契约见接口文档 §5.6、§9.8、§9.12、§9.14，数据库见数据库设计 §4/§6/§15/§16/§19 与「Redis 键设计」，部署见部署文档 §0/§1/§2/§5/变更记录。
+> 写码方式：后端 Java 由用户手写（助手给思路与 10 行以内片段并审查）；docs、前端、SQL、Compose 与 Lua 脚本由助手直接实现。
 
-- [ ] **架构四问评审（待逐项给出结论、机制、边界与指标）**
-  - [ ] **能不能拦住**：入口限流/防重（用户+IP、单用户对单帖点赞频率、`@NoRepeatSubmit`）；MQ 幂等（ZADD 天然幂等、DB `UNIQUE(post_id,user_id)`、事件唯一键）与按 `userId` 顺序消息；重试退避 + 死信 + 补偿；缓存热点（点赞计数分片、收件箱按人裁剪最近 N 条）；点赞「不能丢」兜底（本地消息表/事务消息 outbox，DB 明细为最终事实）；明确拦不住的边界（Redis 主从丢写、MQ 极端丢消息、团伙刷量）
-  - [ ] **能不能查**：traceId 贯穿发帖→MQ→扇出→ZSet→DB；MQ 消息轨迹/重试/死信/lag 监控；Redis 收件箱与计数可抽查（`ZCARD/ZSCORE/ZREVRANGE`）；Redis vs DB 对账差异报表；操作审计日志；核心指标与告警阈值（lag、死信、对账差异率、扇出耗时、Redis 内存/大 key）
-  - [ ] **能不能控**：推/拉阈值与大 V 白名单动态配置 + 灰度 + 回滚（涨粉跨阈值读时合并去重）；消费端并发/批量/分页限速背压与队列水位降速；降级开关（写扩散→全量读扩散、Redis 点赞缓存→限流直写 DB、异步回写→同步、暂停消费/死信重放、单用户收件箱重建、对账手动触发）；收件箱生命周期（裁剪、删帖/取关读时过滤或异步清理）
-  - [ ] **能不能扛**：容量估算（千万粉丝扇出次数/内存/耗时，论证原样全量扇出扛不住）；推拉阈值按内存预算与扇出耗时反推；热点帖点赞计数分片 + 延迟消息按 postId 聚合回写；读路径收件箱 + 大 V 发件箱多路归并与 P95 目标；Redis Cluster / RocketMQ 多副本 / DB 索引与读写分离；SLA 与最终一致窗口；压测方案与基准数据
-- [ ] **产出**：形成评审/面试口径文档（四问结论 + 失败分支兜底表 + 容量估算表 + 最易被追问的三个坑：顺序消息范围、INCR 丢数据窗口、阈值与读扩散合并）；如确认在项目内落地，再另立 `specs/` 规格并同步接口/数据库/部署文档
+- [x] **Phase 1 文档先行（2026-12-17 完成）**：需求文档新增 C-13/N-10 与 §6.4 闭环；接口文档升级关注流游标分页契约（§9.8）与点赞语义/503（§5.6）、补充 `feedUnread` 新口径（§9.12/§9.14）与 FeedPageResult；数据库设计新增 §19 `t_feed_outbox`、`t_post.delivery_mode` 与索引、Redis 键设计；部署文档登记 RocketMQ 服务/环境变量/增量 DDL 规划
+- [ ] **Phase 2 Foundational**：Compose 新增 RocketMQ namesrv/broker + broker.conf；pom 接入 RocketMQ 客户端（验证 Spring Boot 3.2.5 兼容）；application.yml/prod 增加 rocketmq 与 `app.feed.*` 配置；`house_design.sql` 更新表结构 + `t_feed_outbox`，存量库执行增量 DDL；实体/Mapper/DTO/常量/游标工具/Lua 脚本
+- [ ] **Phase 3（US1 普通作者写扩散 + 游标关注流）**：发帖同事务写 outbox + 分发模式判定；outbox 中继与扇出消费（分页拉粉丝批量 ZADD、断点续跑）；关注流游标分页 + 首屏推进水位；关注回填/取关清理；未读水位差；Controller 契约升级；前端关注 Tab 加载更多
+- [ ] **Phase 4（US2 超大 V 读扩散 + 推拉合并）**：阈值动态判定固化；`feed:pull_authors:{userId}` 维护与跨阈值同步任务；读链路推/拉合并去重游标分页；未读叠加拉模式；关注历史帖口径校验
+- [ ] **Phase 5（US3 点赞实时计数 + 有序落库 + 延迟回写）**：Lua 原子切换与缓存回填；顺序消息消费落库 `t_post_like`；延迟消息绝对回写 `t_post.like_count`；列表/详情点赞数/点赞态读缓存；失败降级/回滚；前端乐观更新对齐
+- [ ] **Phase 6（US4 故障降级 + 扇出不丢 + 定时对账）**：`LikeReconcileJob` 以 `t_post_like` 为最终事实修正；outbox 重试/超时重发/续跑；Redis/MQ 降级与 503 兜底；单元测试与故障冒烟
+- [ ] **Phase 7 收尾**：文档一致性复查、`mvn clean test` + `npm run build`、quickstart 全量冒烟、代码自查
+
+### 架构四问评审口径（保留，供实现/面试复用）
+
+- **能不能拦住**：入口限流/防重（用户+IP、单用户对单帖点赞频率、`@NoRepeatSubmit`）；MQ 幂等（ZADD 天然幂等、DB `UNIQUE(post_id,user_id)`、事件唯一键）与按 `userId` 顺序消息；重试退避 + 死信 + 补偿；缓存热点（收件箱按人裁剪最近 N 条）；点赞「不能丢」兜底（`t_feed_outbox` 本地消息表 + DB 明细为最终事实）；明确拦不住的边界（Redis 主从丢写、MQ 极端丢消息、团伙刷量）
+- **能不能查**：traceId 贯穿发帖→MQ→扇出→ZSet→DB；MQ 消息轨迹/重试/死信/lag 监控；Redis 收件箱与计数可抽查（`ZCARD/ZSCORE/ZREVRANGE`）；Redis vs DB 对账差异日志；核心指标与告警阈值（lag、死信、对账差异率、扇出耗时、Redis 内存/大 key）
+- **能不能控**：推/拉阈值配置化 + 发帖时刻固化（不回溯）；消费端分页大小可调；降级开关（Redis 不可用回退 DB、MQ 发送失败同步落库、对账周期可配）；收件箱生命周期（裁剪、删帖读时过滤、取关移除该作者帖子）
+- **能不能扛**：推拉阈值按粉丝量与写放大权衡（默认 10 万，可按环境调整）；延迟消息按 postId 防抖聚合回写；读路径收件箱 + 拉取作者多路归并；对账只扫近期热帖窗口；Redis Cluster / RocketMQ 多副本 / DB 索引为后续扩展项
 
 ## 生成链路（§4，已实现 ✅）
 
