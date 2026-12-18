@@ -65,15 +65,15 @@ description: "Task list for 高并发关注动态流与点赞计数改造"
 
 **Independent Test**: A 关注 B（普通作者）→ B 发帖 → 等待扇出完成，`feed:inbox:{A}` 出现帖子，A 关注流可见、红点出现 → 首次打开红点清零 → 翻页期间 B 再发帖，旧游标翻页不重不漏。
 
-- [ ] T013 [US1] 在 `backend/src/main/java/com/housedesign/Service/PostService.java` 与 `impl/PostServiceImpl.java` 的 `postApost` 中：`@Transactional` 内按 `FeedProperties.fanoutThreshold` 与作者粉丝数判定 `deliveryMode` 写入 `t_post`；PUSH 模式同事务插入 `t_feed_outbox`（`status=0`、`cursor_follower_id=0`）；PULL 模式不写 outbox（分发判定方法供 US2 复用）
-- [ ] T014 [US1] 新建 `backend/src/main/java/com/housedesign/Service/FeedFanoutService.java` 与 `impl/FeedFanoutServiceImpl.java` 的 outbox 中继方法，并新建 `backend/src/main/java/com/housedesign/job/FeedOutboxRelay.java`（`@Scheduled` 扫描 `PENDING` 与 `SENT` 超时任务，发送 `feed-fanout-topic` 普通消息，成功置 `SENT`，失败按退避更新 `retry_count/next_retry_at/last_error`，超过上限置 `FAILED` 并告警）
-- [ ] T015 [US1] 新建 `backend/src/main/java/com/housedesign/consumer/FeedFanoutConsumer.java`：`@RocketMQMessageListener(topic=feed-fanout-topic, consumerGroup=feed-fanout-consumer)`，校验帖子存在且 `delivery_mode=0`；循环用 `FollowMapper` 分页查粉丝，pipeline 执行 `ZADD feed:inbox:{followerId} score postId` + `ZREMRANGEBYRANK` 保留 `inbox-max-size`，每批更新 outbox `cursor_follower_id`，结束置 `DONE`；异常抛出重试，重试从游标续跑且 `ZADD` 幂等
-- [ ] T016 [US1] 新建 `backend/src/main/java/com/housedesign/Service/FeedService.java` 与 `impl/FeedServiceImpl.java`：实现 `followingFeed(String cursor, int pageSize)`（推模式部分：ZSet `ZREVRANGEBYSCORE` 按 `(score,postId)` 游标取页、同分按 postId 过滤、批量回表过滤已删帖、复用 `PostServiceImpl` 响应装配、返回 `FeedPageResult`；无游标时调用 `markFeedRead` 推进水位并记录当前最大帖子 ID，带游标不改水位）；Redis 异常时回退既有数据库关注流查询
-- [ ] T017 [US1] 在 `backend/src/main/java/com/housedesign/Service/impl/FollowServiceImpl.java` 的 `follow`/`unfollow` 中增加收件箱维护：关注普通作者时回填其最近 `backfill-post-limit` 条帖子（原 score）到关注者收件箱且不影响已读水位；取关时从收件箱移除该作者帖子（读成员 → 批量查作者 → `ZREM`）
-- [ ] T018 [US1] 在 `backend/src/main/java/com/housedesign/Service/impl/FollowServiceImpl.java` 的 `countFeedUnread` 中改为推模式水位差：按 `t_follow_feed_read` 的 `last_read_at`（换算毫秒 score）与 `last_read_post_id` 统计 `feed:inbox:{userId}` 中水位之后且现存（回表过滤已删）的帖子数；保留原 `FollowMapper.countFeedUnread` 作为 Redis 降级回退
-- [ ] T019 [US1] 在 `backend/src/main/java/com/housedesign/controller/PostController.java` 更新 `GET /api/posts/following`：新增 `cursor` 可选参数与 `pageSize` 夹紧（1–50，默认 20），返回 `Result<FeedPageResult<PostResponse>>`，非法游标由 Service 抛 400；更新 `PostService` 接口签名
-- [ ] T020 [US1] 更新 `frontend/src/api/post.js` 封装游标关注流请求；更新 `frontend/src/views/Community.vue` 关注 Tab：首次加载不带游标并刷新通知 store（红点清零），「加载更多」携带 `nextCursor` 追加去重、`hasMore=false` 时结束，加载失败可重试；「全部」Tab 保持原有页码分页
-- [ ] T021 [P] [US1] 新建单元测试 `backend/src/test/java/com/housedesign/common/FeedCursorCodecTest.java`：覆盖合法游标编码/解析、非法格式、负数/零 ID 抛 400 等边界
+- [x] T013 [US1] 在 `backend/src/main/java/com/housedesign/Service/PostService.java` 与 `impl/PostServiceImpl.java` 的 `postApost` 中：`@Transactional` 内按 `FeedProperties.fanoutThreshold` 与作者粉丝数判定 `deliveryMode` 写入 `t_post`；PUSH 模式同事务插入 `t_feed_outbox`（`status=0`、`cursor_follower_id=0`）；PULL 模式不写 outbox（分发判定方法供 US2 复用）
+- [x] T014 [US1] 新建 `backend/src/main/java/com/housedesign/Service/FeedFanoutService.java` 与 `impl/FeedFanoutServiceImpl.java` 的 outbox 中继方法，并新建 `backend/src/main/java/com/housedesign/job/FeedOutboxRelay.java`（`@Scheduled` 扫描 `PENDING` 与 `SENT` 超时任务，发送 `feed-fanout-topic` 普通消息，成功置 `SENT`，失败按退避更新 `retry_count/next_retry_at/last_error`，超过上限置 `FAILED` 并告警）
+- [x] T015 [US1] 新建 `backend/src/main/java/com/housedesign/consumer/FeedFanoutConsumer.java`：`@RocketMQMessageListener(topic=feed-fanout-topic, consumerGroup=feed-fanout-consumer)`，校验帖子存在且 `delivery_mode=0`；循环用 `FollowMapper` 分页查粉丝，pipeline 执行 `ZADD feed:inbox:{followerId} score postId` + `ZREMRANGEBYRANK` 保留 `inbox-max-size`，每批更新 outbox `cursor_follower_id`，结束置 `DONE`；异常抛出重试，重试从游标续跑且 `ZADD` 幂等
+- [x] T016 [US1] 新建 `backend/src/main/java/com/housedesign/Service/FeedService.java` 与 `impl/FeedServiceImpl.java`：实现 `followingFeed(String cursor, int pageSize)`（推模式部分：ZSet `ZREVRANGEBYSCORE` 按 `(score,postId)` 游标取页、同分按 postId 过滤、批量回表过滤已删帖、复用 `PostServiceImpl` 响应装配、返回 `FeedPageResult`；无游标时调用 `markFeedRead` 推进水位并记录当前最大帖子 ID，带游标不改水位）；Redis 异常时回退既有数据库关注流查询
+- [x] T017 [US1] 在 `backend/src/main/java/com/housedesign/Service/impl/FollowServiceImpl.java` 的 `follow`/`unfollow` 中增加收件箱维护：关注普通作者时回填其最近 `backfill-post-limit` 条帖子（原 score）到关注者收件箱且不影响已读水位；取关时从收件箱移除该作者帖子（读成员 → 批量查作者 → `ZREM`）
+- [x] T018 [US1] 在 `backend/src/main/java/com/housedesign/Service/impl/FollowServiceImpl.java` 的 `countFeedUnread` 中改为推模式水位差：按 `t_follow_feed_read` 的 `last_read_at`（换算毫秒 score）与 `last_read_post_id` 统计 `feed:inbox:{userId}` 中水位之后且现存（回表过滤已删）的帖子数；保留原 `FollowMapper.countFeedUnread` 作为 Redis 降级回退
+- [x] T019 [US1] 在 `backend/src/main/java/com/housedesign/controller/PostController.java` 更新 `GET /api/posts/following`：新增 `cursor` 可选参数与 `pageSize` 夹紧（1–50，默认 20），返回 `Result<FeedPageResult<PostResponse>>`，非法游标由 Service 抛 400；更新 `PostService` 接口签名
+- [x] T020 [US1] 更新 `frontend/src/api/post.js` 封装游标关注流请求；更新 `frontend/src/views/Community.vue` 关注 Tab：首次加载不带游标并刷新通知 store（红点清零），「加载更多」携带 `nextCursor` 追加去重、`hasMore=false` 时结束，加载失败可重试；「全部」Tab 保持原有页码分页
+- [x] T021 [P] [US1] 新建单元测试 `backend/src/test/java/com/housedesign/common/FeedCursorCodecTest.java`：覆盖合法游标编码/解析、非法格式、负数/零 ID 抛 400 等边界
 
 **Checkpoint**: 普通作者写扩散 + 游标关注流闭环可独立演示，构成 MVP
 
@@ -85,10 +85,10 @@ description: "Task list for 高并发关注动态流与点赞计数改造"
 
 **Independent Test**: 调低阈值使 B 成为大 V → B 发帖后 A 收件箱无该帖但关注流可见；普通作者 C 发帖，A 关注流按时间合并两路，分页不重不漏；调回阈值后旧帖分发方式不变。
 
-- [ ] T022 [US2] 在 `backend/src/main/java/com/housedesign/Service/impl/PostServiceImpl.java` 中完善 `decideDeliveryMode`：按作者粉丝数与 `FeedProperties.fanoutThreshold` 动态判定并固化到 `t_post.delivery_mode`（PULL 不写 outbox）；确保阈值调整只影响新帖
-- [ ] T023 [US2] 在 `backend/src/main/java/com/housedesign/Service/impl/FollowServiceImpl.java` 维护 `feed:pull_authors:{userId}` Set：关注时按作者粉丝数/阈值判断加入，取关时移除；缓存缺失时从数据库重建；新建 `backend/src/main/java/com/housedesign/job/FeedTierSyncJob.java` 定时同步作者粉丝量跨越阈值后的拉取作者集合
-- [ ] T024 [US2] 在 `backend/src/main/java/com/housedesign/Service/impl/FeedServiceImpl.java` 实现读扩散合并：按 `feed:pull_authors:{userId}` 查询 `t_post WHERE user_id IN (...) AND delivery_mode=1 AND (created_at, id) < 游标 ORDER BY created_at DESC, id DESC LIMIT pageSize`（走 `idx_user_mode_created`），与推模式 ZSet 结果按 `postId` 去重、按 `(createdAt DESC, id DESC)` 合并排序、截取 `pageSize`、计算 `nextCursor`/`hasMore`；未读统计在 `countFeedUnread` 中叠加拉模式水位之后现存帖子数
-- [ ] T025 [US2] 在 `backend/src/main/java/com/housedesign/Service/impl/FollowServiceImpl.java` 的关注回填逻辑中区分分发模式：普通作者回填近期帖子，大 V 依赖拉取可见历史帖不回填；校验关注历史帖不触发红点、取关后不再计入未读
+- [x] T022 [US2] 在 `backend/src/main/java/com/housedesign/Service/impl/PostServiceImpl.java` 中完善 `decideDeliveryMode`：按作者粉丝数与 `FeedProperties.fanoutThreshold` 动态判定并固化到 `t_post.delivery_mode`（PULL 不写 outbox）；确保阈值调整只影响新帖
+- [x] T023 [US2] 在 `backend/src/main/java/com/housedesign/Service/impl/FollowServiceImpl.java` 维护 `feed:pull_authors:{userId}` Set：关注时按作者粉丝数/阈值判断加入，取关时移除；缓存缺失时从数据库重建；新建 `backend/src/main/java/com/housedesign/job/FeedTierSyncJob.java` 定时同步作者粉丝量跨越阈值后的拉取作者集合
+- [x] T024 [US2] 在 `backend/src/main/java/com/housedesign/Service/impl/FeedServiceImpl.java` 实现读扩散合并：按 `feed:pull_authors:{userId}` 查询 `t_post WHERE user_id IN (...) AND delivery_mode=1 AND (created_at, id) < 游标 ORDER BY created_at DESC, id DESC LIMIT pageSize`（走 `idx_user_mode_created`），与推模式 ZSet 结果按 `postId` 去重、按 `(createdAt DESC, id DESC)` 合并排序、截取 `pageSize`、计算 `nextCursor`/`hasMore`；未读统计在 `countFeedUnread` 中叠加拉模式水位之后现存帖子数
+- [x] T025 [US2] 在 `backend/src/main/java/com/housedesign/Service/impl/FollowServiceImpl.java` 的关注回填逻辑中区分分发模式：普通作者回填近期帖子，大 V 依赖拉取可见历史帖不回填；校验关注历史帖不触发红点、取关后不再计入未读
 
 **Checkpoint**: 推拉结合混合时间线可独立验证，阈值动态判定与历史帖口径正确
 

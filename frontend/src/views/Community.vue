@@ -138,8 +138,8 @@
         </div>
       </article>
 
-      <!-- 页码分页 -->
-      <div v-if="total > pageSize" class="pagination">
+      <!-- 页码分页（全部帖子） -->
+      <div v-if="activeTab === 'all' && total > pageSize" class="pagination">
         <el-pagination
           background
           layout="prev, pager, next, total"
@@ -148,6 +148,11 @@
           :current-page="pageNum"
           @current-change="onPageChange"
         />
+      </div>
+      <!-- 关注信息流：游标分页，加载更多 -->
+      <div v-if="activeTab === 'following'" class="load-more">
+        <el-button v-if="hasMore" plain :loading="loadingMore" @click="loadMore">加载更多</el-button>
+        <span v-else class="load-more-end">没有更多了</span>
       </div>
     </div>
 
@@ -216,8 +221,12 @@ function visibleImages(images) {
 const loadError = ref(false)
 const pageNum = ref(1)
 const pageSize = 20
-// 帖子总条数（驱动页码分页）
+// 帖子总条数（驱动「全部」页码分页）
 const total = ref(0)
+// 关注信息流游标分页状态（C-13）
+const nextCursor = ref(null)
+const hasMore = ref(false)
+const loadingMore = ref(false)
 
 const publishVisible = ref(false)
 const publishing = ref(false)
@@ -257,13 +266,41 @@ async function onPageChange(page) {
 }
 
 async function fetchPage(page) {
-  // 按当前页签选择接口：关注流由服务端记录已读时间，返回后刷新角标清零小圈红点
-  const fetcher = activeTab.value === 'following' ? listFollowingPosts : listPosts
-  const res = await fetcher(page, pageSize)
+  // 关注信息流走游标分页：首次加载不带 cursor，服务端推进已读水位并清零小圈红点
+  if (activeTab.value === 'following') {
+    const res = await listFollowingPosts('', pageSize)
+    posts.value = res.records || []
+    nextCursor.value = res.nextCursor || null
+    hasMore.value = !!res.hasMore
+    pageNum.value = 1
+    total.value = 0
+    notification.refresh()
+    return
+  }
+  const res = await listPosts(page, pageSize)
   posts.value = res.records || []
   total.value = res.total || 0
   pageNum.value = page
-  if (activeTab.value === 'following') notification.refresh()
+  nextCursor.value = null
+  hasMore.value = false
+}
+
+// 关注信息流加载更多：携带游标追加并按帖子 ID 去重
+async function loadMore() {
+  if (activeTab.value !== 'following' || loadingMore.value || !hasMore.value || !nextCursor.value) return
+  loadingMore.value = true
+  try {
+    const res = await listFollowingPosts(nextCursor.value, pageSize)
+    const incoming = res.records || []
+    const seen = new Set(posts.value.map((p) => p.id))
+    posts.value = posts.value.concat(incoming.filter((p) => !seen.has(p.id)))
+    nextCursor.value = res.nextCursor || null
+    hasMore.value = !!res.hasMore
+  } catch {
+    // 加载更多失败保留已有列表，用户可重试
+  } finally {
+    loadingMore.value = false
+  }
 }
 
 /** 切换页签：重置分页与展开评论后重新加载 */
@@ -271,6 +308,9 @@ function switchTab(tab) {
   if (tab === activeTab.value) return
   activeTab.value = tab
   expandedId.value = null
+  nextCursor.value = null
+  hasMore.value = false
+  loadingMore.value = false
   load()
 }
 
@@ -457,6 +497,17 @@ async function publish() {
   display: flex;
   flex-direction: column;
   gap: var(--hd-space-2);
+}
+.load-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--hd-space-2) 0;
+}
+.load-more-end {
+  color: var(--hd-neutral-400);
+  font-family: var(--hd-font-mono);
+  font-size: var(--hd-text-caption);
+  letter-spacing: 0.06em;
 }
 .post-card {
   background: #fff;

@@ -5,6 +5,7 @@ import java.util.List;
 import com.housedesign.dto.request.CommentRequest;
 import com.housedesign.dto.request.PostRequest;
 import com.housedesign.dto.response.CommentResponse;
+import com.housedesign.dto.response.FeedPageResult;
 import com.housedesign.dto.response.LikeResult;
 import com.housedesign.dto.response.PageResult;
 import com.housedesign.dto.response.PostResponse;
@@ -45,15 +46,16 @@ public interface PostService {
     PageResult<PostResponse> listPostsByUser(Long userId, int pageNum, int pageSize);
 
     /**
-     * 分页查询当前用户关注的用户发布的帖子，按发布时间倒序。
+     * 查询当前用户关注信息流（C-13 游标分页）。
      *
-     * <p>请求开始时先记录关注流已读时间（小圈红点清零）；关注列表为空时返回空页。</p>
+     * <p>首次加载（cursor 为空）推进关注流已读水位并清零小圈红点；携带游标翻页不修改水位；
+     * 推/拉两路来源由 FeedService 合并去重。</p>
      *
-     * @param pageNum 页码，从 1 开始
-     * @param pageSize 每页条数
-     * @return 关注信息流分页结果，含当前用户点赞状态
+     * @param cursor 游标，格式 "&lt;score&gt;:&lt;postId&gt;"，为空表示首次加载
+     * @param pageSize 每页条数（控制器已夹紧 1–50）
+     * @return 关注信息流游标分页结果
      */
-    PageResult<PostResponse> followingPostList(int pageNum, int pageSize);
+    FeedPageResult<PostResponse> followingFeed(String cursor, int pageSize);
 
     /**
      * 查询单条帖子详情，供帖子详情页使用。

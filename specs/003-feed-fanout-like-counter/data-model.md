@@ -74,7 +74,8 @@
 | 键 | 类型 | 字段/成员 | TTL | 用途 |
 | --- | --- | --- | --- | --- |
 | `feed:inbox:{userId}` | ZSet | member=`postId`，score=发布时间毫秒 | 无（按容量裁剪） | 用户推模式收件箱；`ZADD` 去重，`ZREMRANGEBYRANK` 保留最新 `inbox-max-size`（默认 1000）条 |
-| `feed:pull_authors:{userId}` | Set | member=采用读扩散的关注作者 ID | 无（可重建） | 读链路拉取作者集合；关注/取关维护，缓存缺失从 DB 重建，阈值跨越由 `FeedTierSyncJob` 同步 |
+| `feed:pull_authors:{userId}` | Set | member=采用读扩散的关注作者 ID（空集合写入哨兵 `"0"` 表示已加载为空） | 无（可重建） | 读链路拉取作者集合；关注/取关维护，缓存缺失从 DB 重建，阈值跨越由 `FeedTierSyncJob` 同步 |
+| `feed:tier:synced` | Set | member=已同步为读扩散的大 V 作者 ID | 无 | `FeedTierSyncJob` 防重复全量同步标记 |
 | `like:count:{postId}` | String | 整数 | 无 | 帖子实时点赞计数；`INCR/DECR` 在 Lua 中原子执行；缺失时由 `t_post.like_count` 回填 |
 | `like:user:{userId}` | Set | member=`postId` | 无（可重建） | 用户已点赞帖子集合；切换在 Lua 中原子 `SISMEMBER/SADD/SREM`；缺失时由 `t_post_like` 回填 |
 | `like:version:{postId}` | String | 整数 | 无 | 每次点赞切换递增；延迟回写与对账用于版本保护 |

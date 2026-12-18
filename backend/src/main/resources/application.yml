@@ -10,6 +10,11 @@ spring:
   lifecycle:
     # 优雅停机排空窗口：与 server.shutdown: graceful 配套；须小于容器 stop_grace_period(45s)
     timeout-per-shutdown-phase: 30s
+  task:
+    scheduling:
+      # 定时任务线程池：outbox 中继 / 大 V 分层同步 / 点赞对账并行，避免单个长任务阻塞其他调度（C-13）
+      pool:
+        size: 4
   datasource:
     # createDatabaseIfNotExist=true：库不存在时自动创建，无需手工建库
     # 主机/端口/库名全部外置，默认值对齐本地开发（MySQL 跑在 Docker Desktop）
@@ -171,6 +176,13 @@ app:
     outbox-sent-timeout-seconds: ${FEED_OUTBOX_SENT_TIMEOUT_SECONDS:60}
     # outbox 最大重试次数，超过置 FAILED 并告警
     outbox-max-retry: ${FEED_OUTBOX_MAX_RETRY:10}
+    # outbox 中继扫描间隔（毫秒）
+    outbox-relay-interval-ms: ${FEED_OUTBOX_RELAY_INTERVAL_MS:1000}
+    # outbox 中继首次执行延迟（毫秒，等待应用启动完成）
+    outbox-relay-initial-delay-ms: ${FEED_OUTBOX_RELAY_INITIAL_DELAY_MS:5000}
+    # 大 V 推/拉分层同步任务间隔与首次延迟（毫秒）
+    tier-sync-interval-ms: ${FEED_TIER_SYNC_INTERVAL_MS:60000}
+    tier-sync-initial-delay-ms: ${FEED_TIER_SYNC_INITIAL_DELAY_MS:15000}
     # 点赞计数延迟回写 RocketMQ 延迟级别（默认 3 对应 10s）
     like-flush-delay-level: ${FEED_LIKE_FLUSH_DELAY_LEVEL:3}
     # 点赞计数定时对账周期（毫秒）

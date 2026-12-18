@@ -18,6 +18,9 @@ public final class FeedConstants {
     /** 读扩散关注作者集合 Set 键前缀：feed:pull_authors:{userId} */
     public static final String FEED_PULL_AUTHORS_PREFIX = "feed:pull_authors:";
 
+    /** 已同步为读扩散大 V 的作者集合 Set 键：feed:tier:synced（TierSyncJob 防重复全量同步） */
+    public static final String FEED_TIER_SYNCED_KEY = "feed:tier:synced";
+
     /** 帖子实时点赞计数键前缀：like:count:{postId} */
     public static final String LIKE_COUNT_PREFIX = "like:count:";
 

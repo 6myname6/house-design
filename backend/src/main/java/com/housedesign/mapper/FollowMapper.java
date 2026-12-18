@@ -1,5 +1,6 @@
 package com.housedesign.mapper;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.apache.ibatis.annotations.Param;
@@ -52,4 +53,55 @@ public interface FollowMapper extends BaseMapper<Follow> {
     List<Long> selectFollowerIdsPage(@Param("followeeId") Long followeeId,
             @Param("afterFollowerId") long afterFollowerId,
             @Param("limit") int limit);
+
+    /**
+     * 查询指定用户关注的、存在读扩散帖子的作者 ID（C-13 缓存缺失重建用）。
+     *
+     * @param userId 当前用户 ID（关注者）
+     * @return 该用户关注且发过 PULL 帖子的作者 ID 列表
+     */
+    @Select("SELECT DISTINCT p.user_id FROM t_post p JOIN t_follow f ON f.followee_id = p.user_id "
+            + "WHERE f.follower_id = #{userId} AND p.delivery_mode = 1")
+    List<Long> selectPullAuthorIds(@Param("userId") Long userId);
+
+    /**
+     * 查询指定用户关注的、当前粉丝数超过阈值的作者 ID（C-13 缓存缺失重建用）。
+     *
+     * @param userId 当前用户 ID（关注者）
+     * @param threshold 推/拉分发阈值
+     * @return 该用户关注的超大 V 作者 ID 列表
+     */
+    @Select("SELECT f.followee_id FROM t_follow f "
+            + "JOIN (SELECT followee_id, COUNT(*) AS cnt FROM t_follow GROUP BY followee_id) c "
+            + "ON c.followee_id = f.followee_id "
+            + "WHERE f.follower_id = #{userId} AND c.cnt > #{threshold}")
+    List<Long> selectBigVFolloweeIds(@Param("userId") Long userId, @Param("threshold") int threshold);
+
+    /**
+     * 查询当前粉丝数超过阈值的作者 ID（C-13 FeedTierSyncJob 扫描跨阈值作者用）。
+     *
+     * @param threshold 推/拉分发阈值
+     * @return 粉丝数超过阈值的作者 ID 列表
+     */
+    @Select("SELECT followee_id FROM t_follow GROUP BY followee_id HAVING COUNT(*) > #{threshold}")
+    List<Long> selectBigVAuthorIds(@Param("threshold") int threshold);
+
+    /**
+     * 统计指定用户读扩散作者在已读水位之后、关注之后发布且现存的未读帖子数（C-13）。
+     *
+     * <p>用于与推模式收件箱未读数相加得到 feedUnread；已读水位传 1970 时等价于无水位。</p>
+     *
+     * @param userId 当前用户 ID
+     * @param lastReadAt 已读水位时间
+     * @param lastReadPostId 同秒水位帖子 ID
+     * @return 读扩散未读帖子数
+     */
+    @Select("SELECT COUNT(*) FROM t_follow f JOIN t_post p ON p.user_id = f.followee_id "
+            + "WHERE f.follower_id = #{userId} AND p.delivery_mode = 1 "
+            + "AND p.created_at > f.created_at "
+            + "AND (p.created_at > #{lastReadAt} "
+            + "     OR (p.created_at = #{lastReadAt} AND p.id > #{lastReadPostId}))")
+    long countPullFeedUnread(@Param("userId") Long userId,
+            @Param("lastReadAt") LocalDateTime lastReadAt,
+            @Param("lastReadPostId") long lastReadPostId);
 }

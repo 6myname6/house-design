@@ -1,5 +1,6 @@
 package com.housedesign.Service.impl;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -12,22 +13,29 @@ import org.springframework.stereotype.Service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.housedesign.Service.FollowService;
+import com.housedesign.Service.FeedService;
 import com.housedesign.Service.PostService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.BusinessException;
+import com.housedesign.common.FeedConstants;
+import com.housedesign.config.FeedProperties;
 import com.housedesign.dto.request.CommentRequest;
 import com.housedesign.dto.request.PostRequest;
 import com.housedesign.dto.response.CommentResponse;
+import com.housedesign.dto.response.FeedPageResult;
 import com.housedesign.dto.response.LikeResult;
 import com.housedesign.dto.response.PageResult;
 import com.housedesign.dto.response.PostResponse;
 import com.housedesign.entity.CommentLike;
+import com.housedesign.entity.FeedOutbox;
+import com.housedesign.entity.Follow;
 import com.housedesign.entity.Post;
 import com.housedesign.entity.PostComment;
 import com.housedesign.entity.PostLike;
 import com.housedesign.entity.User;
 import com.housedesign.mapper.CommentLikeMapper;
+import com.housedesign.mapper.FeedOutboxMapper;
+import com.housedesign.mapper.FollowMapper;
 import com.housedesign.mapper.PostCommentMapper;
 import com.housedesign.mapper.PostLikeMapper;
 import com.housedesign.mapper.PostMapper;
@@ -59,8 +67,14 @@ public class PostServiceImpl implements PostService {
     private final PostCommentMapper postCommentMapper;
     /** 评论点赞关系 Mapper。 */
     private final CommentLikeMapper commentLikeMapper;
-    /** 关注服务，用于关注信息流查询关注对象并记录已读时间。 */
-    private final FollowService followService;
+    /** 关注信息流服务，负责推/拉结合读取与已读水位推进。 */
+    private final FeedService feedService;
+    /** 发帖扇出任务 Mapper，PUSH 模式发帖时同事务登记 outbox。 */
+    private final FeedOutboxMapper outboxMapper;
+    /** 关注关系 Mapper，用于发帖时统计作者粉丝数判定分发模式。 */
+    private final FollowMapper followMapper;
+    /** Feed 配置，提供推/拉分发阈值。 */
+    private final FeedProperties feedProperties;
 
     /**
      * 将帖子实体转换为响应体。
@@ -170,27 +184,62 @@ public class PostServiceImpl implements PostService {
     /**
      * 以当前用户为作者插入新帖子，并返回初始响应。
      *
+     * <p>C-13：发帖时按作者粉丝数与阈值判定分发模式并固化到帖子；PUSH 模式同事务登记
+     * t_feed_outbox，由中继投递 RocketMQ 异步扇出到粉丝收件箱。</p>
+     *
      * @param postRequest 帖子正文和图片 URL 列表
      * @return 新帖子详情，当前用户尚未点赞
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public PostResponse postApost(PostRequest postRequest) {
         Long userId = UserContext.getUserId();
         log.info("发帖：userId={}, content={}, imageCount={}",
                 userId, postRequest.getContent(), postRequest.getImages() == null ? 0 : postRequest.getImages().size());
         User user = userMapper.selectById(userId);
-        // 创建post实例
+        // 发帖时刻按粉丝量动态判定分发模式并固化，不随之后阈值或粉丝数变化而回溯
+        int deliveryMode = decideDeliveryMode(userId);
+        // 创建post实例；显式写入发布时间，保证响应与收件箱 score 一致
         Post post = new Post();
         post.setUserId(userId);
         post.setImages(postRequest.getImages());
         post.setContent(postRequest.getContent());
+        post.setDeliveryMode(deliveryMode);
+        post.setCreatedAt(LocalDateTime.now().withNano(0));
 
         // 插入数据库
         postMapper.insert(post);
-        log.info("发帖成功：postId={}, userId={}", post.getId(), userId);
+        if (deliveryMode == FeedConstants.DELIVERY_MODE_PUSH) {
+            // 与帖子同事务登记扇出任务，避免「帖子成功、消息未发」导致收件箱永久缺失
+            FeedOutbox outbox = new FeedOutbox();
+            outbox.setPostId(post.getId());
+            outbox.setAuthorId(userId);
+            outbox.setDeliveryMode(deliveryMode);
+            outbox.setStatus(FeedConstants.OUTBOX_STATUS_PENDING);
+            outbox.setCursorFollowerId(0L);
+            outbox.setRetryCount(0);
+            outboxMapper.insert(outbox);
+        }
+        log.info("发帖成功：postId={}, userId={}, deliveryMode={}", post.getId(), userId, deliveryMode);
 
         // 包装响应数据（刚发布的新帖，自己尚未点赞）
         return toResponse(post, user, false);
+    }
+
+    /**
+     * 按作者发帖时刻的粉丝数与阈值判定分发模式（C-13）。
+     *
+     * <p>粉丝数不超过阈值 → PUSH 写扩散；超过阈值 → PULL 读扩散。判定结果由调用方固化到
+     * t_post.delivery_mode，后续阈值调整或粉丝数变化只影响新帖，不回溯。</p>
+     *
+     * @param authorId 作者用户 ID
+     * @return 分发模式：0=PUSH / 1=PULL
+     */
+    private int decideDeliveryMode(Long authorId) {
+        long followerCount = followMapper.selectCount(new LambdaQueryWrapper<Follow>()
+                .eq(Follow::getFolloweeId, authorId));
+        return followerCount > feedProperties.getFanoutThreshold()
+                ? FeedConstants.DELIVERY_MODE_PULL : FeedConstants.DELIVERY_MODE_PUSH;
     }
 
     /**
@@ -274,20 +323,8 @@ public class PostServiceImpl implements PostService {
      * {@inheritDoc}
      */
     @Override
-    public PageResult<PostResponse> followingPostList(int pageNum, int pageSize) {
-        Long me = UserContext.getUserId();
-        // 请求开始时记录已读时间，本次返回之后新发布的帖子才会再次触发红点
-        followService.markFeedRead();
-        List<Long> followingIds = followService.listFollowingIds(me);
-        if (followingIds.isEmpty()) {
-            return new PageResult<>(0, List.of());
-        }
-        Page<Post> page = postMapper.selectPage(new Page<>(pageNum, pageSize),
-                new LambdaQueryWrapper<Post>()
-                        .in(Post::getUserId, followingIds)
-                        .orderByDesc(Post::getCreatedAt)
-                        .orderByDesc(Post::getId));
-        return toPostPage(page, me);
+    public FeedPageResult<PostResponse> followingFeed(String cursor, int pageSize) {
+        return feedService.followingFeed(cursor, pageSize);
     }
 
     /**

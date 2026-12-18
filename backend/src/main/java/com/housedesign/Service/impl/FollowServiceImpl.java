@@ -1,6 +1,7 @@
 package com.housedesign.Service.impl;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -10,6 +11,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -18,6 +21,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.housedesign.Service.FollowService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.BusinessException;
+import com.housedesign.common.FeedConstants;
+import com.housedesign.config.FeedProperties;
 import com.housedesign.dto.response.FollowNotificationResponse;
 import com.housedesign.dto.response.FollowStatusResponse;
 import com.housedesign.dto.response.FriendResponse;
@@ -59,6 +64,13 @@ public class FollowServiceImpl implements FollowService {
     private final PostMapper postMapper;
     /** 私信会话表 Mapper，用于好友列表附带最后消息与未读数。 */
     private final ConversationMapper conversationMapper;
+    /** Redis 模板，用于关注回填/取关清理收件箱与未读水位统计（C-13）。 */
+    private final StringRedisTemplate stringRedisTemplate;
+    /** Feed 配置，提供分发阈值、收件箱容量与回填条数。 */
+    private final FeedProperties feedProperties;
+
+    /** 应用时区：与 MySQL serverTimezone=Asia/Shanghai 对齐，用于 LocalDateTime 与毫秒时间戳互转。 */
+    private static final ZoneId APP_ZONE = ZoneId.of("Asia/Shanghai");
 
     /**
      * 校验目标用户存在，不存在时抛出 404 业务异常。
@@ -249,12 +261,24 @@ public class FollowServiceImpl implements FollowService {
         follow.setFolloweeId(userId);
         follow.setIsRead(0);
         follow.setCreatedAt(LocalDateTime.now().withNano(0));
+        boolean inserted = false;
         try {
             followMapper.insert(follow);
+            inserted = true;
             log.info("关注成功：followerId={}, followeeId={}", me, userId);
         } catch (DuplicateKeyException e) {
             // 唯一索引兜底：重复关注幂等，不新增记录也不重置关注通知已读状态
             log.debug("重复关注幂等：followerId={}, followeeId={}", me, userId);
+        }
+        if (inserted) {
+            // 按作者当前粉丝数判定推/拉模式：大 V 加入拉取作者集合并走读扩散；普通作者回填近期帖子
+            long followers = followMapper.selectCount(new LambdaQueryWrapper<Follow>()
+                    .eq(Follow::getFolloweeId, userId));
+            boolean pullAuthor = followers > feedProperties.getFanoutThreshold();
+            updatePullAuthorSet(me, userId, pullAuthor);
+            if (!pullAuthor) {
+                backfillInbox(me, userId);
+            }
         }
         boolean friend = existsFollow(userId, me);
         return new FollowStatusResponse(true, friend, countFollowers(userId));
@@ -273,6 +297,9 @@ public class FollowServiceImpl implements FollowService {
         followMapper.delete(new LambdaQueryWrapper<Follow>()
                 .eq(Follow::getFollowerId, me)
                 .eq(Follow::getFolloweeId, userId));
+        // 取关后从收件箱移除该作者帖子并移出拉取作者集合，关注流与未读不再包含其内容
+        removePullAuthor(me, userId);
+        cleanupInbox(me, userId);
         log.info("取消关注：followerId={}, followeeId={}", me, userId);
         return new FollowStatusResponse(false, false, countFollowers(userId));
     }
@@ -453,7 +480,157 @@ public class FollowServiceImpl implements FollowService {
      */
     @Override
     public int countFeedUnread() {
-        return Math.toIntExact(followMapper.countFeedUnread(UserContext.getUserId()));
+        Long me = UserContext.getUserId();
+        FollowFeedRead read = followFeedReadMapper.selectById(me);
+        if (read == null || read.getLastReadAt() == null) {
+            // 从未进入过关注流：沿用数据库口径（关注时间之后发布的现存帖子数，天然含推/拉两路）
+            return Math.toIntExact(followMapper.countFeedUnread(me));
+        }
+        try {
+            long watermarkScore = toEpochMillis(read.getLastReadAt());
+            long watermarkPostId = read.getLastReadPostId() == null ? 0L : read.getLastReadPostId();
+            long pushUnread = 0L;
+            Set<ZSetOperations.TypedTuple<String>> tuples = stringRedisTemplate.opsForZSet()
+                    .rangeWithScores(FeedConstants.FEED_INBOX_PREFIX + me, 0, -1);
+            if (tuples != null && !tuples.isEmpty()) {
+                List<Long> candidateIds = new ArrayList<>();
+                for (ZSetOperations.TypedTuple<String> tuple : tuples) {
+                    if (tuple.getValue() == null || tuple.getScore() == null) {
+                        continue;
+                    }
+                    long score = tuple.getScore().longValue();
+                    long postId = Long.parseLong(tuple.getValue());
+                    if (score > watermarkScore || (score == watermarkScore && postId > watermarkPostId)) {
+                        candidateIds.add(postId);
+                    }
+                }
+                if (!candidateIds.isEmpty()) {
+                    // 只统计当前仍存在的帖子（删除的帖子不计入红点）
+                    pushUnread = postMapper.selectCount(new LambdaQueryWrapper<Post>()
+                            .in(Post::getId, candidateIds));
+                }
+            }
+            // 叠加读扩散作者在水位之后且关注之后发布的现存帖子数
+            long pullUnread = followMapper.countPullFeedUnread(me, read.getLastReadAt(), watermarkPostId);
+            return Math.toIntExact(pushUnread + pullUnread);
+        } catch (Exception e) {
+            log.warn("关注动态未读统计 Redis 异常，降级数据库查询：userId={}, error={}", me, e.getMessage());
+            return Math.toIntExact(followMapper.countFeedUnread(me));
+        }
+    }
+
+    /**
+     * 维护当前用户关注的读扩散（大 V）作者集合 feed:pull_authors:{userId}。
+     *
+     * @param followerId 关注者用户 ID
+     * @param followeeId 被关注者用户 ID
+     * @param pullAuthor true=加入拉取集合，false=从拉取集合移除
+     */
+    private void updatePullAuthorSet(Long followerId, Long followeeId, boolean pullAuthor) {
+        try {
+            String key = FeedConstants.FEED_PULL_AUTHORS_PREFIX + followerId;
+            if (pullAuthor) {
+                stringRedisTemplate.opsForSet().add(key, String.valueOf(followeeId));
+            } else {
+                stringRedisTemplate.opsForSet().remove(key, String.valueOf(followeeId));
+            }
+        } catch (Exception e) {
+            log.warn("维护拉取作者集合失败：followerId={}, followeeId={}, pullAuthor={}, error={}",
+                    followerId, followeeId, pullAuthor, e.getMessage());
+        }
+    }
+
+    /**
+     * 取关时从拉取作者集合移除被取关作者。
+     *
+     * @param followerId 关注者用户 ID
+     * @param followeeId 被取关用户 ID
+     */
+    private void removePullAuthor(Long followerId, Long followeeId) {
+        updatePullAuthorSet(followerId, followeeId, false);
+    }
+
+    /**
+     * 关注成功后回填被关注者近期帖子到关注者收件箱（仅 PUSH 普通作者）。
+     *
+     * <p>回填帖子保留原发布时间 score，并在已读水位存在时把 score 夹紧到水位之前，
+     * 确保关注前历史帖不会触发红点；大 V 走读扩散不写收件箱。Redis 异常只记日志不影响关注成功。</p>
+     *
+     * @param followerId 关注者用户 ID
+     * @param followeeId 被关注者用户 ID
+     */
+    private void backfillInbox(Long followerId, Long followeeId) {
+        try {
+            int limit = Math.max(0, feedProperties.getBackfillPostLimit());
+            if (limit == 0) {
+                return;
+            }
+            List<Post> posts = postMapper.selectList(new LambdaQueryWrapper<Post>()
+                    .eq(Post::getUserId, followeeId)
+                    .orderByDesc(Post::getCreatedAt)
+                    .orderByDesc(Post::getId)
+                    .last("LIMIT " + limit));
+            if (posts.isEmpty()) {
+                return;
+            }
+            // 已读水位存在时夹紧回填 score 到水位之前，避免历史帖在关注后被计入未读红点
+            FollowFeedRead read = followFeedReadMapper.selectById(followerId);
+            long clampScore = read != null && read.getLastReadAt() != null
+                    ? toEpochMillis(read.getLastReadAt()) - 1 : Long.MAX_VALUE;
+            String key = FeedConstants.FEED_INBOX_PREFIX + followerId;
+            for (Post post : posts) {
+                long score = Math.min(toEpochMillis(post.getCreatedAt()), clampScore);
+                stringRedisTemplate.opsForZSet().add(key, String.valueOf(post.getId()), score);
+            }
+            stringRedisTemplate.opsForZSet().removeRange(key, 0, -(Math.max(1, feedProperties.getInboxMaxSize()) + 1L));
+            log.info("关注回填收件箱：followerId={}, followeeId={}, count={}", followerId, followeeId, posts.size());
+        } catch (Exception e) {
+            log.warn("关注回填收件箱失败：followerId={}, followeeId={}, error={}", followerId, followeeId, e.getMessage());
+        }
+    }
+
+    /**
+     * 取关后从关注者收件箱移除被取关作者的帖子。
+     *
+     * @param followerId 关注者用户 ID
+     * @param unfollowedId 被取关用户 ID
+     */
+    private void cleanupInbox(Long followerId, Long unfollowedId) {
+        try {
+            String key = FeedConstants.FEED_INBOX_PREFIX + followerId;
+            Set<String> members = stringRedisTemplate.opsForZSet().range(key, 0, -1);
+            if (members == null || members.isEmpty()) {
+                return;
+            }
+            List<Long> postIds = members.stream().map(Long::valueOf).toList();
+            Map<Long, Post> postMap = postMapper.selectBatchIds(postIds).stream()
+                    .collect(Collectors.toMap(Post::getId, post -> post));
+            Object[] removeMembers = postIds.stream()
+                    .filter(postId -> {
+                        Post post = postMap.get(postId);
+                        return post != null && unfollowedId.equals(post.getUserId());
+                    })
+                    .map(String::valueOf)
+                    .toArray();
+            if (removeMembers.length > 0) {
+                stringRedisTemplate.opsForZSet().remove(key, removeMembers);
+                log.info("取关清理收件箱：followerId={}, unfollowedId={}, removed={}",
+                        followerId, unfollowedId, removeMembers.length);
+            }
+        } catch (Exception e) {
+            log.warn("取关清理收件箱失败：followerId={}, unfollowedId={}, error={}",
+                    followerId, unfollowedId, e.getMessage());
+        }
+    }
+
+    /**
+     * 将秒级 LocalDateTime 转为毫秒时间戳（与 ZSet score 对齐）。
+     *
+     * @param time 发布时间或已读时间
+     * @return 毫秒时间戳；time 为 null 时返回 0
+     */
+    private long toEpochMillis(LocalDateTime time) {
+        return time == null ? 0L : time.atZone(APP_ZONE).toInstant().toEpochMilli();
     }
 
     /**
