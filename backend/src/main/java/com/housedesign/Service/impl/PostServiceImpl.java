@@ -133,18 +133,6 @@ public class PostServiceImpl implements PostService {
     }
 
     /**
-     * 实时统计帖子点赞关系数。
-     *
-     * @param postId 帖子 ID
-     * @return 点赞总数
-     */
-    private int countPostLikes(Long postId) {
-        return Math.toIntExact(postLikeMapper.selectCount(
-                new LambdaQueryWrapper<PostLike>()
-                        .eq(PostLike::getPostId, postId)));
-    }
-
-    /**
      * 实时统计评论点赞关系数。
      *
      * @param commentId 评论 ID
@@ -226,7 +214,7 @@ public class PostServiceImpl implements PostService {
      * @param authorId 作者用户 ID
      * @return 分发模式：0=PUSH / 1=PULL
      */
-    private int decideDeliveryMode(Long authorId) {
+    int decideDeliveryMode(Long authorId) {
         long followerCount = followMapper.selectCount(new LambdaQueryWrapper<Follow>()
                 .eq(Follow::getFolloweeId, authorId));
         return followerCount > feedProperties.getFanoutThreshold()
@@ -495,7 +483,7 @@ public class PostServiceImpl implements PostService {
      * 切换当前用户对帖子的点赞状态（C-13）。
      *
      * <p>委托 LikeCounterService：Redis Lua 原子切换实时计数，点赞关系经顺序消息异步落库，
-     * 计数经延迟消息回写；Redis 不可用时的旧同步链路保留为 {@link #togglePostLikeInDb(Long)}。</p>
+     * 计数经延迟消息回写；Redis 不可用时由服务内部降级为同步事务写库。</p>
      *
      * @param postId 帖子 ID
      * @return 实时点赞数及切换后的点赞状态
@@ -504,60 +492,6 @@ public class PostServiceImpl implements PostService {
     @Override
     public LikeResult togglePostLike(Long postId) {
         return likeCounterService.toggleLike(postId);
-    }
-
-    /**
-     * 既有同步点赞链路（C-13 保留作降级路径）：事务内写 t_post_like 并原子增减 t_post.like_count。
-     *
-     * <p>并发插入触发唯一键冲突时按已点赞幂等处理；取消点赞使用 GREATEST 防止计数为负。
-     * 当前主链路已由 LikeCounterService 替代，本方法预留给 US4 故障降级接入。</p>
-     *
-     * @param postId 帖子 ID
-     * @return 实时统计的帖子点赞数及切换后的点赞状态
-     * @throws BusinessException 帖子不存在时返回 404
-     */
-    @Transactional(rollbackFor = Exception.class)
-    private LikeResult togglePostLikeInDb(Long postId) {
-        Long userId = UserContext.getUserId();// 当前用户id
-        log.info("帖子点赞降级切换：postId={}, userId={}", postId, userId);
-        Post post = postMapper.selectById(postId);// 将要操作的帖子
-        // 1.校验帖子是否存在
-        if (post == null) {
-            log.warn("帖子点赞失败-帖子不存在：postId={}, userId={}", postId, userId);
-            throw new BusinessException(404, "点赞帖子不存在或已被删除");
-        }
-        // 2.查看当前点赞状态
-        PostLike isLike = postLikeMapper.selectOne(
-                new LambdaQueryWrapper<PostLike>()
-                        .eq(PostLike::getPostId, postId)
-                        .eq(PostLike::getUserId, userId));
-        if (isLike == null) {
-            // 如果没有点赞，则点赞
-            PostLike like = new PostLike();
-            like.setPostId(postId);
-            like.setUserId(userId);
-            try {
-                postLikeMapper.insert(like);
-                // 同步帖子冗余计数（原子 +1，与 comment_count 同模式；UNIQUE 约束兜底防并发重复）
-                postMapper.update(null, new LambdaUpdateWrapper<Post>()
-                        .eq(Post::getId, postId)
-                        .setSql("like_count = like_count + 1"));
-                log.info("帖子点赞成功：postId={}, userId={}", postId, userId);
-            } catch (DuplicateKeyException e) {
-                log.warn("帖子点赞并发幂等：postId = {},userId = {}", postId, userId);
-            }
-            return new LikeResult(countPostLikes(postId), true);
-        } else {
-            // 点赞了，取消点赞
-            postLikeMapper.deleteById(isLike.getId());
-            // 原子 -1，GREATEST 兜底防止异常数据减成负数
-            postMapper.update(null, new LambdaUpdateWrapper<Post>()
-                    .eq(Post::getId, postId)
-                    .setSql("like_count = GREATEST(like_count - 1, 0)"));
-            log.info("取消帖子点赞：postId={}, userId={}", postId, userId);
-            return new LikeResult(countPostLikes(postId), false);
-        }
-
     }
 
     /**

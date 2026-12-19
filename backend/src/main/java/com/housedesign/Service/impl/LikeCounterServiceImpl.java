@@ -8,15 +8,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.housedesign.Service.LikeCounterService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.BusinessException;
@@ -26,6 +32,7 @@ import com.housedesign.dto.message.LikeCountFlushMessage;
 import com.housedesign.dto.message.LikeRelationMessage;
 import com.housedesign.dto.response.LikeResult;
 import com.housedesign.entity.Post;
+import com.housedesign.entity.PostLike;
 import com.housedesign.mapper.PostLikeMapper;
 import com.housedesign.mapper.PostMapper;
 
@@ -54,6 +61,8 @@ public class LikeCounterServiceImpl implements LikeCounterService {
     private final RocketMQTemplate rocketMQTemplate;
     /** Feed 配置：延迟回写级别等配置项。 */
     private final FeedProperties feedProperties;
+    /** 编程式事务模板：Redis 不可用时在事务内同步切换 t_post_like 与 t_post.like_count。 */
+    private final TransactionTemplate transactionTemplate;
 
     /** 用户点赞集合已加载哨兵成员：区分「缓存已加载且为空」与「缓存缺失」。 */
     private static final String LOADED_SENTINEL = "0";
@@ -88,6 +97,24 @@ public class LikeCounterServiceImpl implements LikeCounterService {
     public LikeResult toggleLike(Long postId) {
         Long userId = UserContext.getUserId();
         log.info("帖子点赞切换：postId={}, userId={}", postId, userId);
+        try {
+            return toggleLikeByCache(postId, userId);
+        } catch (DataAccessException e) {
+            // Redis 不可用：降级为旧同步事务链路，保证点赞功能仍可用
+            log.warn("点赞缓存链路异常，降级同步写库：postId={}, userId={}, error={}",
+                    postId, userId, e.getMessage());
+            return toggleLikeInDb(postId, userId);
+        }
+    }
+
+    /**
+     * 缓存主链路：Lua 原子切换实时计数并经 MQ 异步落库/延迟回写。
+     *
+     * @param postId 帖子 ID
+     * @param userId 点赞用户 ID
+     * @return 实时点赞数与切换后的点赞状态
+     */
+    private LikeResult toggleLikeByCache(Long postId, Long userId) {
         // 1. 校验帖子存在，不存在统一返回 404
         Post post = postMapper.selectById(postId);
         if (post == null) {
@@ -119,6 +146,70 @@ public class LikeCounterServiceImpl implements LikeCounterService {
         log.info("帖子点赞切换成功：postId={}, userId={}, liked={}, likeCount={}, version={}",
                 postId, userId, liked, likeCount, version);
         return new LikeResult(likeCount, liked);
+    }
+
+    /**
+     * Redis 不可用时的降级链路：在数据库事务内同步写 t_post_like 并原子增减 t_post.like_count。
+     *
+     * @param postId 帖子 ID
+     * @param userId 点赞用户 ID
+     * @return 数据库口径的点赞数与切换后的点赞状态
+     * @throws BusinessException 帖子不存在返回 404；数据库也失败返回 503
+     */
+    private LikeResult toggleLikeInDb(Long postId, Long userId) {
+        try {
+            LikeResult result = transactionTemplate.execute(status -> doToggleLikeInDb(postId, userId));
+            if (result == null) {
+                throw new BusinessException(503, "服务繁忙，请稍后重试");
+            }
+            log.warn("点赞已降级同步落库：postId={}, userId={}, liked={}, likeCount={}",
+                    postId, userId, result.isLiked(), result.getLikeCount());
+            return result;
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("点赞同步降级落库失败：postId={}, userId={}", postId, userId, e);
+            throw new BusinessException(503, "服务繁忙，请稍后重试");
+        }
+    }
+
+    /**
+     * 在事务内执行同步点赞切换：已赞则删关系并原子减计数，未赞则插入关系并原子加计数。
+     *
+     * @param postId 帖子 ID
+     * @param userId 点赞用户 ID
+     * @return 数据库口径的点赞数与切换后的点赞状态
+     */
+    private LikeResult doToggleLikeInDb(Long postId, Long userId) {
+        Post post = postMapper.selectById(postId);
+        if (post == null) {
+            log.warn("点赞失败-帖子不存在：postId={}, userId={}", postId, userId);
+            throw new BusinessException(404, "点赞帖子不存在或已被删除");
+        }
+        PostLike existing = postLikeMapper.selectOne(new LambdaQueryWrapper<PostLike>()
+                .eq(PostLike::getPostId, postId)
+                .eq(PostLike::getUserId, userId));
+        if (existing == null) {
+            PostLike like = new PostLike();
+            like.setPostId(postId);
+            like.setUserId(userId);
+            try {
+                postLikeMapper.insert(like);
+                // 原子加计数，与评论计数同模式；唯一索引兜底并发重复
+                postMapper.update(null, new LambdaUpdateWrapper<Post>()
+                        .eq(Post::getId, postId)
+                        .setSql("like_count = like_count + 1"));
+            } catch (DuplicateKeyException e) {
+                log.warn("帖子点赞并发幂等：postId={}, userId={}", postId, userId);
+            }
+            return new LikeResult(Math.toIntExact(postLikeMapper.countByPostId(postId)), true);
+        }
+        postLikeMapper.deleteByPostAndUser(postId, userId);
+        // 原子减计数，GREATEST 兜底防止脏数据减成负数
+        postMapper.update(null, new LambdaUpdateWrapper<Post>()
+                .eq(Post::getId, postId)
+                .setSql("like_count = GREATEST(like_count - 1, 0)"));
+        return new LikeResult(Math.toIntExact(postLikeMapper.countByPostId(postId)), false);
     }
 
     /**
@@ -258,34 +349,44 @@ public class LikeCounterServiceImpl implements LikeCounterService {
         if (distinctIds.isEmpty()) {
             return Map.of();
         }
-        // 1. 批量读取 Redis 实时计数
-        List<String> keys = distinctIds.stream().map(id -> FeedConstants.LIKE_COUNT_PREFIX + id).toList();
-        List<String> values = stringRedisTemplate.opsForValue().multiGet(keys);
-        Map<Long, Integer> counts = new HashMap<>();
-        List<Long> missingIds = new ArrayList<>();
-        for (int i = 0; i < distinctIds.size(); i++) {
-            Long postId = distinctIds.get(i);
-            String raw = values == null ? null : values.get(i);
-            if (raw != null) {
-                try {
-                    counts.put(postId, Integer.parseInt(raw));
-                    continue;
-                } catch (NumberFormatException e) {
-                    log.warn("点赞计数缓存值非法，回源数据库：postId={}, value={}", postId, raw);
+        try {
+            // 1. 批量读取 Redis 实时计数
+            List<String> keys = distinctIds.stream().map(id -> FeedConstants.LIKE_COUNT_PREFIX + id).toList();
+            List<String> values = stringRedisTemplate.opsForValue().multiGet(keys);
+            Map<Long, Integer> counts = new HashMap<>();
+            List<Long> missingIds = new ArrayList<>();
+            for (int i = 0; i < distinctIds.size(); i++) {
+                Long postId = distinctIds.get(i);
+                String raw = values == null ? null : values.get(i);
+                if (raw != null) {
+                    try {
+                        counts.put(postId, Integer.parseInt(raw));
+                        continue;
+                    } catch (NumberFormatException e) {
+                        log.warn("点赞计数缓存值非法，回源数据库：postId={}, value={}", postId, raw);
+                    }
+                }
+                missingIds.add(postId);
+            }
+            // 2. 缺失项回源 t_post.like_count，并用 SETNX 回填避免覆盖并发 INCR 的新值
+            if (!missingIds.isEmpty()) {
+                for (Post post : postMapper.selectBatchIds(missingIds)) {
+                    int likeCount = post.getLikeCount() == null ? 0 : post.getLikeCount();
+                    counts.put(post.getId(), likeCount);
+                    stringRedisTemplate.opsForValue()
+                            .setIfAbsent(FeedConstants.LIKE_COUNT_PREFIX + post.getId(), String.valueOf(likeCount));
                 }
             }
-            missingIds.add(postId);
-        }
-        // 2. 缺失项回源 t_post.like_count，并用 SETNX 回填避免覆盖并发 INCR 的新值
-        if (!missingIds.isEmpty()) {
-            for (Post post : postMapper.selectBatchIds(missingIds)) {
-                int likeCount = post.getLikeCount() == null ? 0 : post.getLikeCount();
-                counts.put(post.getId(), likeCount);
-                stringRedisTemplate.opsForValue()
-                        .setIfAbsent(FeedConstants.LIKE_COUNT_PREFIX + post.getId(), String.valueOf(likeCount));
+            return counts;
+        } catch (DataAccessException e) {
+            // Redis 不可用：降级直接读取 t_post.like_count，保证列表/详情可展示
+            log.warn("读取点赞计数缓存异常，降级数据库：postIds={}, error={}", distinctIds, e.getMessage());
+            Map<Long, Integer> counts = new HashMap<>();
+            for (Post post : postMapper.selectBatchIds(distinctIds)) {
+                counts.put(post.getId(), post.getLikeCount() == null ? 0 : post.getLikeCount());
             }
+            return counts;
         }
-        return counts;
     }
 
     /**
@@ -300,18 +401,30 @@ public class LikeCounterServiceImpl implements LikeCounterService {
         if (distinctIds.isEmpty()) {
             return Set.of();
         }
-        ensureLikeUserLoaded(userId);
-        Object[] members = distinctIds.stream().map(String::valueOf).toArray();
-        Map<Object, Boolean> memberMap = stringRedisTemplate.opsForSet()
-                .isMember(FeedConstants.LIKE_USER_PREFIX + userId, members);
-        Set<Long> likedPostIds = new HashSet<>();
-        if (memberMap != null) {
-            memberMap.forEach((member, isMember) -> {
-                if (Boolean.TRUE.equals(isMember) && member != null) {
-                    likedPostIds.add(Long.valueOf(String.valueOf(member)));
-                }
-            });
+        try {
+            ensureLikeUserLoaded(userId);
+            Object[] members = distinctIds.stream().map(String::valueOf).toArray();
+            Map<Object, Boolean> memberMap = stringRedisTemplate.opsForSet()
+                    .isMember(FeedConstants.LIKE_USER_PREFIX + userId, members);
+            Set<Long> likedPostIds = new HashSet<>();
+            if (memberMap != null) {
+                memberMap.forEach((member, isMember) -> {
+                    if (Boolean.TRUE.equals(isMember) && member != null) {
+                        likedPostIds.add(Long.valueOf(String.valueOf(member)));
+                    }
+                });
+            }
+            return likedPostIds;
+        } catch (DataAccessException e) {
+            // Redis 不可用：降级直接按 t_post_like 查询当前用户点赞态
+            log.warn("读取用户点赞集合缓存异常，降级数据库：userId={}, error={}", userId, e.getMessage());
+            return postLikeMapper.selectList(new LambdaQueryWrapper<PostLike>()
+                            .select(PostLike::getPostId)
+                            .eq(PostLike::getUserId, userId)
+                            .in(PostLike::getPostId, distinctIds))
+                    .stream()
+                    .map(PostLike::getPostId)
+                    .collect(Collectors.toSet());
         }
-        return likedPostIds;
     }
 }
