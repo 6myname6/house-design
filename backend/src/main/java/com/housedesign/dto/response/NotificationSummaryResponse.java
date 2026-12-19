@@ -7,7 +7,8 @@ import lombok.NoArgsConstructor;
 /**
  * 未读汇总响应体：供导航红点与消息入口未读角标轮询。
  *
- * <p>消息入口未读角标总数 = messageUnread + followUnread。</p>
+ * <p>消息入口未读角标总数 = systemUnread + interactionUnread + followUnread + messageUnread；
+ * feedUnread 仅用于小圈导航红点，不计入消息角标。</p>
  */
 @Data
 @AllArgsConstructor
@@ -22,4 +23,10 @@ public class NotificationSummaryResponse {
 
     /** 所有会话中当前用户的未读私信总数 */
     private Integer messageUnread;
+
+    /** 当前用户未读系统通知数（t_notification：category=1 AND is_read=0） */
+    private Integer systemUnread;
+
+    /** 当前用户未读互动消息数（t_notification：category=2 AND is_read=0） */
+    private Integer interactionUnread;
 }

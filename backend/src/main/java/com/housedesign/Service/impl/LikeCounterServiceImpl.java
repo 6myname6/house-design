@@ -24,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.housedesign.Service.LikeCounterService;
+import com.housedesign.Service.NotificationService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.BusinessException;
 import com.housedesign.common.FeedConstants;
@@ -63,6 +64,8 @@ public class LikeCounterServiceImpl implements LikeCounterService {
     private final FeedProperties feedProperties;
     /** 编程式事务模板：Redis 不可用时在事务内同步切换 t_post_like 与 t_post.like_count。 */
     private final TransactionTemplate transactionTemplate;
+    /** 站内通知服务：点赞成功（liked=true）时写入互动消息（内部 best-effort，不影响点赞主流程）。 */
+    private final NotificationService notificationService;
 
     /** 用户点赞集合已加载哨兵成员：区分「缓存已加载且为空」与「缓存缺失」。 */
     private static final String LOADED_SENTINEL = "0";
@@ -97,14 +100,20 @@ public class LikeCounterServiceImpl implements LikeCounterService {
     public LikeResult toggleLike(Long postId) {
         Long userId = UserContext.getUserId();
         log.info("帖子点赞切换：postId={}, userId={}", postId, userId);
+        LikeResult result;
         try {
-            return toggleLikeByCache(postId, userId);
+            result = toggleLikeByCache(postId, userId);
         } catch (DataAccessException e) {
             // Redis 不可用：降级为旧同步事务链路，保证点赞功能仍可用
             log.warn("点赞缓存链路异常，降级同步写库：postId={}, userId={}, error={}",
                     postId, userId, e.getMessage());
-            return toggleLikeInDb(postId, userId);
+            result = toggleLikeInDb(postId, userId);
         }
+        // 仅点赞成功（liked=true）写入互动消息：缓存链路与降级链路统一在此覆盖，取消点赞不通知
+        if (result.isLiked()) {
+            notificationService.notifyPostLiked(postId, userId);
+        }
+        return result;
     }
 
     /**

@@ -90,7 +90,7 @@
         <span class="setting-label">我的粉丝</span>
         <span class="setting-arrow" aria-hidden="true">→</span>
       </router-link>
-      <router-link to="/messages?tab=friends" class="setting-link">
+      <router-link to="/friends" class="setting-link">
         <span class="setting-label">我的好友</span>
         <span class="setting-arrow" aria-hidden="true">→</span>
       </router-link>

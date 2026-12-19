@@ -11,6 +11,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.housedesign.Service.NotificationService;
 import com.housedesign.entity.GeneratedModel;
 import com.housedesign.entity.GenerationStatus;
 import com.housedesign.mapper.GeneratedModelMapper;
@@ -41,6 +42,9 @@ public class GenerationReconciler {
 
     /** Redis 客户端，用于检查项目级生成占位是否仍有效。 */
     private final StringRedisTemplate stringRedisTemplate;
+
+    /** 站内通知服务，用于超时对账置 FAILED 时写入系统通知（best-effort）。 */
+    private final NotificationService notificationService;
 
     /** 判定任务无进展的阈值（秒），默认 2100 秒，应大于生成占位 TTL。 */
     @Value("${app.generation.reconcile-stale-seconds:2100}")
@@ -76,6 +80,9 @@ public class GenerationReconciler {
             task.setStatus(GenerationStatus.FAILED);
             task.setErrorMessage(STALE_MESSAGE);
             generatedModelMapper.updateById(task);
+            // 超时置 FAILED 同样写入系统失败通知（best-effort）
+            notificationService.notifyGenerationResult(
+                    task.getUserId(), task.getProjectId(), task.getId(), false, STALE_MESSAGE);
             log.warn("超时对账：任务置 FAILED，taskId={}, projectId={}, lastStatus={}, updatedAt={}",
                     task.getId(), task.getProjectId(), lastStatus, task.getUpdatedAt());
         }

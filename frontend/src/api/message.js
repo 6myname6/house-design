@@ -24,3 +24,13 @@ export function getNotificationSummary() {
 export function listFollowNotifications(pageNum = 1, pageSize = 20) {
   return request.get('/api/notifications/follows', { params: { pageNum, pageSize } })
 }
+
+// 系统通知列表（生成成功/失败通知，分页；请求即批量置已读，systemUnread 清零）
+export function listSystemNotifications(pageNum = 1, pageSize = 20) {
+  return request.get('/api/notifications/system', { params: { pageNum, pageSize } })
+}
+
+// 互动消息列表（帖子被赞/被评论/评论被回复，分页；请求即批量置已读，interactionUnread 清零）
+export function listInteractionNotifications(pageNum = 1, pageSize = 20) {
+  return request.get('/api/notifications/interactions', { params: { pageNum, pageSize } })
+}

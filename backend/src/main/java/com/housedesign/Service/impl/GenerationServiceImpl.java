@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.housedesign.Service.FileStorageService;
 import com.housedesign.Service.FloorPlanAnalysisService;
 import com.housedesign.Service.GenerationService;
+import com.housedesign.Service.NotificationService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.AiImageException;
 import com.housedesign.common.BusinessException;
@@ -98,6 +99,8 @@ public class GenerationServiceImpl implements GenerationService {
     private final ObjectMapper objectMapper;
     /** Redis 客户端，用于项目级生成占位的抢占、续期和释放。 */
     private final StringRedisTemplate stringRedisTemplate;
+    /** 站内通知服务，用于生成成功/失败时写入系统通知（内部 best-effort，不影响生成主流程）。 */
+    private final NotificationService notificationService;
 
     /**
      * 单个房间的并发生图结果。
@@ -255,6 +258,9 @@ public class GenerationServiceImpl implements GenerationService {
             record.setStatus(GenerationStatus.SUCCESS);
             generatedModelMapper.updateById(record);
             log.info("生成成功：taskId={}, 房间数={}", record.getId(), roomImageUrls.size());
+            // 生成成功写入系统通知（best-effort，失败不影响任务结果）
+            notificationService.notifyGenerationResult(
+                    record.getUserId(), record.getProjectId(), record.getId(), true, null);
         } catch (Exception e) {
             // 5. 任何一步失败->FAILED+记录原因
             String message = e.getMessage() == null ? "未知错误"
@@ -282,6 +288,9 @@ public class GenerationServiceImpl implements GenerationService {
             record.setStatus(GenerationStatus.FAILED);
             record.setErrorMessage(errorMessage);
             generatedModelMapper.updateById(record);
+            // 生成失败写入系统通知（含失败原因；best-effort，不影响失败处理链路）
+            notificationService.notifyGenerationResult(
+                    record.getUserId(), record.getProjectId(), record.getId(), false, errorMessage);
         } catch (RuntimeException ex) {
             log.error("任务置 FAILED 失败：taskId={}", record.getId(), ex);
         }

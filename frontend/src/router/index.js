@@ -58,16 +58,40 @@ const routes = [
     component: () => import('../views/UserProfile.vue')
   },
   {
-    // 消息中心：会话列表 + 好友列表
+    // 消息页：三个子列表入口（系统通知 / 互动消息 / 新关注我的）+ 下方普通会话列表
     path: '/messages',
     name: 'Messages',
     component: () => import('../views/Messages.vue')
+  },
+  {
+    // 系统通知子页（生成成功/失败）：必须注册在 /messages/:peerId 之前，避免被动态段吞掉
+    path: '/messages/system',
+    name: 'SystemNotifications',
+    component: () => import('../views/SystemNotifications.vue')
+  },
+  {
+    // 互动消息子页（帖子被赞/被评论/评论被回复）
+    path: '/messages/interactions',
+    name: 'InteractionNotifications',
+    component: () => import('../views/InteractionNotifications.vue')
+  },
+  {
+    // 新关注我的子页
+    path: '/messages/follows',
+    name: 'FollowNotifications',
+    component: () => import('../views/FollowNotifications.vue')
   },
   {
     // 与指定好友的聊天页（二级页）
     path: '/messages/:peerId',
     name: 'Chat',
     component: () => import('../views/Chat.vue')
+  },
+  {
+    // 我的好友列表（从「我的」页入口进入，原消息页好友 Tab 迁移）
+    path: '/friends',
+    name: 'Friends',
+    component: () => import('../views/Friends.vue')
   },
   {
     path: '/ai-chat',

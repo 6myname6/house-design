@@ -15,6 +15,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.housedesign.Service.FeedService;
 import com.housedesign.Service.LikeCounterService;
+import com.housedesign.Service.NotificationService;
 import com.housedesign.Service.PostService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.BusinessException;
@@ -78,6 +79,8 @@ public class PostServiceImpl implements PostService {
     private final FeedProperties feedProperties;
     /** 点赞计数服务：实时点赞切换、批量读取实时计数与点赞状态。 */
     private final LikeCounterService likeCounterService;
+    /** 站内通知服务：评论/回复成功时写入互动消息（内部 best-effort，不影响主流程）。 */
+    private final NotificationService notificationService;
 
     /**
      * 将帖子实体转换为响应体。
@@ -476,6 +479,9 @@ public class PostServiceImpl implements PostService {
                 .eq(Post::getId, parent.getPostId())
                 .setSql("comment_count = comment_count + 1"));
         log.info("回复评论成功：replyId={}, commentId={}, userId={}", reply.getId(), commentId, userId);
+        // 评论被回复互动消息：通知被回复评论的作者（本人回复自己不通知）
+        notificationService.notifyCommentReplied(
+                parent.getUserId(), userId, parent.getPostId(), reply.getId(), request.getContent());
         return toCommentResponse(reply);
     }
 
@@ -522,6 +528,8 @@ public class PostServiceImpl implements PostService {
                 .eq(Post::getId, postComment.getPostId())
                 .setSql("comment_count = comment_count + 1"));
         log.info("评论帖子成功：commentId={}, postId={}, userId={}", postComment.getId(), postId, userId);
+        // 帖子被评论互动消息：通知帖子作者（本人评论自己的帖子不通知）
+        notificationService.notifyPostCommented(postId, userId, postComment.getId(), commentRequest.getContent());
         return toCommentResponse(postComment);
 
     }

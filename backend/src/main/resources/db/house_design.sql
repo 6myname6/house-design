@@ -268,3 +268,23 @@ CREATE TABLE IF NOT EXISTS `t_feed_outbox` (
     UNIQUE KEY `uk_post_id` (`post_id`),
     KEY `idx_status_next_retry` (`status`, `next_retry_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '发帖扇出任务表';
+
+-- 站内通知表（R-6）：系统通知（生成成功/失败）与互动消息（点赞/评论/回复）；「新关注我的」仍复用 t_follow.is_read
+CREATE TABLE IF NOT EXISTS `t_notification` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '通知 ID',
+    `user_id` BIGINT NOT NULL COMMENT '接收者用户 ID（逻辑外键 → t_user.id）',
+    `category` TINYINT NOT NULL COMMENT '通知分类：1=系统通知 2=互动消息',
+    `type` TINYINT NOT NULL COMMENT '通知类型：1=生成成功 2=生成失败 3=帖子被赞 4=帖子被评论 5=评论被回复',
+    `actor_id` BIGINT DEFAULT NULL COMMENT '互动触发者用户 ID（逻辑外键 → t_user.id），系统通知为 NULL',
+    `post_id` BIGINT DEFAULT NULL COMMENT '关联帖子 ID（逻辑外键 → t_post.id）',
+    `comment_id` BIGINT DEFAULT NULL COMMENT '关联评论/回复 ID（逻辑外键 → t_post_comment.id）',
+    `project_id` BIGINT DEFAULT NULL COMMENT '关联设计项目 ID（逻辑外键 → t_design_project.id）',
+    `task_id` BIGINT DEFAULT NULL COMMENT '关联生成任务 ID（逻辑外键 → t_generated_model.id）',
+    `title` VARCHAR(128) NOT NULL COMMENT '通知标题快照',
+    `content` VARCHAR(512) NOT NULL COMMENT '通知正文快照',
+    `is_read` TINYINT NOT NULL DEFAULT 0 COMMENT '是否已读：0 未读 1 已读',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_user_cat_created` (`user_id`, `category`, `created_at`, `id`),
+    KEY `idx_user_cat_read` (`user_id`, `category`, `is_read`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '站内通知表';

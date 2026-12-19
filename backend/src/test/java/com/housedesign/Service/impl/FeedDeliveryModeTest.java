@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import com.housedesign.Service.FeedService;
 import com.housedesign.Service.LikeCounterService;
+import com.housedesign.Service.NotificationService;
 import com.housedesign.common.FeedConstants;
 import com.housedesign.config.FeedProperties;
 import com.housedesign.mapper.CommentLikeMapper;
@@ -53,7 +54,8 @@ class FeedDeliveryModeTest {
                 mock(FeedOutboxMapper.class),
                 followMapper,
                 feedProperties,
-                mock(LikeCounterService.class));
+                mock(LikeCounterService.class),
+                mock(NotificationService.class));
     }
 
     @Test
