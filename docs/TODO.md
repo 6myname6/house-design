@@ -16,7 +16,7 @@
 | P5.1 | 杂志风 UI 重构（编辑杂志·建筑工作室设计体系，需求 N-9） | 进行中（基础层+导航/首页/登录标杆页已完成，6 页迁移中） |
 | P5.5 | AI 设计助手（LangChain4j + glm-4.6v-flash，图文理解对话） | 已上线（纯文本拒答遵循等待强化提示词） |
 | P6 | 社区完善 + 打包部署 | 待开始 |
-| P7 | AI 智能化改造（一）：RAG 知识库——PostgreSQL + pgvector 双数据源、知识库表、业务数据表、语料入库 | 进行中（阶段一、阶段二已完成：TEXT 与 Tika 入库、重建索引、删除、入库超时对账、混合检索 + Rerank、知识库管理页；Recall@5 0.88→0.92、拒答率 1.00，对照见 `docs/eval/rag-eval-report-2026-11-10.md`；阶段三 Agent 待开始） |
+| P7 | AI 智能化改造（一）：RAG 知识库——PostgreSQL + pgvector 双数据源、知识库表、业务数据表、语料入库 | 进行中（阶段一、阶段二已完成：TEXT 与 Tika 入库、重建索引、删除、入库超时对账、混合检索 + Rerank、知识库管理页、文章正文详情与关键词搜索；Recall@5 0.88→0.92、拒答率 1.00，对照见 `docs/eval/rag-eval-report-2026-11-10.md`；阶段三 Agent 待开始） |
 
 ## 杂志风 UI 重构（编辑杂志 · 建筑工作室，🚧 进行中）
 
@@ -315,6 +315,28 @@
 - [x] **Phase 6（US4 红点）**：关注流接口 `GET /api/posts/following`、通知汇总/关注通知接口、TabBar「消息」导航项 + 未读角标（私信 + 关注通知）+ 12s 轮询、TabBar「小圈」红点（`feedUnread > 0`）与小圈「全部 / 关注」Tab（进入关注流即清零红点）均已完成
 - [x] **Phase 7 收尾**：安全自查、`mvn clean test`（24 项全绿）与 `npm run build` 已通过；后端接口级双账号冒烟 54 项全绿；前端页面级双账号冒烟已按 quickstart.md 通过（登录切换、作者主页关注/取关、我的页统计与关注列表、关注通知回关与角标清零、会话列表/聊天发送回复/未读清零、好友解除后非好友只读提示、互关恢复后可发送、小圈关注 Tab 与导航红点清零及刷新不复现）；测试账号与数据已清理
 
+## 消息中心收敛与通知子列表（R-6，2026-12-19 启动，✅ 已完成）
+
+> 需求：需求文档 §3.8 R-6、§3.5 C-11、§6.5；接口契约：接口文档 §9.12（未读汇总扩展）、§9.13（新关注我的）、§9.15（系统通知列表）、§9.16（互动消息列表）、§9.14 结构；数据库：数据库设计 §20 `t_notification`。
+> 写码方式：**后端 Java 由用户手写（助手给思路与 10 行以内片段并审查），前端与 docs 由助手直接实现**。
+> 澄清结论：消息页收敛为一个父列表（顶部三行子列表入口 + 下方普通会话列表），移除原顶部三 Tab；好友列表迁至 `/friends`；互动消息覆盖点赞+评论+回复，逐条流水；系统通知覆盖生成成功 + 失败（含超时对账）；三个子列表分别统计未读、进入子页清零，导航角标 = 系统 + 互动 + 关注 + 私信。
+
+- [x] **Phase 1 文档先行**：需求文档 §3.5 C-11 / §3.8 R-4~R-6 / §6.3 / §6.5；接口文档目录、§9.12、§9.13、§9.14 数据结构、§9.15、§9.16；数据库设计总览 / §20 / ER 图；部署文档变更记录
+- [x] **Phase 2 后端（由助手直接实现）**：
+  - [x] 1. DDL：`house_design.sql` 追加 `t_notification`（字段与索引见数据库设计 §20）；本地开发库与本地部署库执行同段增量 DDL；新增 `Notification` 实体与 `NotificationMapper`
+  - [x] 2. `NotificationServiceImpl`：写入 best-effort（异常只记日志不抛出；跳过自己给自己的互动；正文按摘要截断）；系统通知分页 / 互动消息分页（请求即把对应 `category` 未读批量置 1，`created_at DESC, id DESC`，互动消息批量补 actor 昵称头像）；分类未读数统计；`NotificationSummaryResponse` 增 `systemUnread`/`interactionUnread`
+  - [x] 3. 系统通知钩子：`GenerationServiceImpl` SUCCESS 与失败（`markFailed`，含队列满失败）、`GenerationReconciler` 超时置 FAILED 各写 `category=1` 通知（标题/正文/`projectId`/`taskId`，失败附截断原因，接收者为任务所属用户）
+  - [x] 4. 互动消息钩子：`PostServiceImpl.commentApost`（4 帖子被评论）、`replyComment`（5 评论被回复，通知被回复者）、`LikeCounterServiceImpl.toggleLike` 点赞成功 `liked=true`（3 帖子被赞，缓存链路与降级链路统一覆盖），接收者为帖子/评论作者，跳过本人操作
+  - [x] 5. `NotificationController`：`summary` 增两项未读；新增 `GET /api/notifications/system` 与 `GET /api/notifications/interactions`（pageNum/pageSize 夹紧 1–50）；`/follows` 契约不变
+  - [x] 6. 验证：`mvn test` 通过（新增 `NotificationServiceImplTest` 4 例，全量 43 例全绿）；本地部署栈接口冒烟通过（B 点赞/评论帖子 A、A 回复 B 评论、C 点赞、A 自赞不通知、互动未读 3→读后清零、B 收到回复通知、系统通知列表与未读清零、summary 汇总），测试账号/帖子/通知与 Redis 键已清理
+- [x] **Phase 3 前端（助手实现）**：
+  - [x] 1. `api/message.js` 增 `listSystemNotifications`/`listInteractionNotifications`；`stores/notification.js` 增 `systemUnread`/`interactionUnread`，`totalUnread` 计入两项，`reset` 清零
+  - [x] 2. `Messages.vue` 收敛：移除三个平级 Tab，顶部三行子列表入口（系统通知 / 互动消息 / 新关注我的，各带未读角标）+ 下方普通会话列表（保留现有会话逻辑与分页）
+  - [x] 3. 新二级页：`/messages/system`（`SystemNotifications.vue`）、`/messages/interactions`（`InteractionNotifications.vue`）、`/messages/follows`（`FollowNotifications.vue`）、`/friends`（`Friends.vue`）；静态路径已注册在 `/messages/:peerId` 之前；`Profile.vue`「我的好友」入口改 `/friends`
+  - [x] 4. 交互：进入子页拉取列表并 `notification.refresh()` 清零对应角标；系统通知点击跳 `/projects/:projectId`，互动消息点击跳 `/posts/:postId`；新关注我的保留回关按钮与好友标签
+  - [x] 5. `npm run build` 通过；新 chunk 已生成（SystemNotifications / InteractionNotifications / FollowNotifications / Friends / 新 Messages）
+- **边界与不做**：通知不随帖子/评论删除级联清理；不做通知撤回/删除/单条已读；不迁移 `t_follow.is_read` 到通知表；不做 WebSocket 推送（沿用轮询）；好友列表仅迁移路由，接口与权限不变
+
 ## 代码审查第三批：3D 生成链路稳定性（✅ 2026-10-13 完成，修复计划第 9–12 项）
 
 > 对应 `docs/bug优化/代码审查修复计划.md`（仅本地、不入库）第三批；契约见接口文档 §4.1/§4.2/§9。
@@ -344,19 +366,19 @@
   - 效果：N+1 次 SQL 降到 2 次
   - 位置：`backend/src/main/java/com/housedesign/Service/impl/PostServiceImpl.java` 的 `postList`
 
-## 高并发动态流与点赞计数架构（C-13，2026-12-17 立项，🚧 Phase 1 文档先行已完成）
+## 高并发动态流与点赞计数架构（C-13，2026-12-17 立项，✅ 2026-12-19 Phase 1–7 全部完成）
 
 > 场景：大 V 一条动态送进千万粉丝收件箱，点赞数实时且不能丢。设计输入：Redis ZSet 做收件箱（score=发布时间）；INCR 做点赞计数先走缓存再异步落库；RocketMQ 扇出写（大 V 发帖投一条消息，消费端分页拉粉丝列表批量写 ZSet）；延迟消息定时回写计数 DB；顺序消息保证同一用户点赞/取消点赞有序；推拉结合——普通用户写扩散（推）、超大 V 读扩散（拉），阈值按粉丝量动态定；INCR 与 DB 不一致靠定时对账，最终以 DB 为准。
 > 规格与任务：`specs/003-feed-fanout-like-counter/`（spec.md / plan.md / research.md / data-model.md / contracts/feed-api.md / contracts/mq-events.md / quickstart.md / tasks.md）；接口契约见接口文档 §5.6、§9.8、§9.12、§9.14，数据库见数据库设计 §4/§6/§15/§16/§19 与「Redis 键设计」，部署见部署文档 §0/§1/§2/§5/变更记录。
 > 写码方式：后端 Java 由用户手写（助手给思路与 10 行以内片段并审查）；docs、前端、SQL、Compose 与 Lua 脚本由助手直接实现。
 
 - [x] **Phase 1 文档先行（2026-12-17 完成）**：需求文档新增 C-13/N-10 与 §6.4 闭环；接口文档升级关注流游标分页契约（§9.8）与点赞语义/503（§5.6）、补充 `feedUnread` 新口径（§9.12/§9.14）与 FeedPageResult；数据库设计新增 §19 `t_feed_outbox`、`t_post.delivery_mode` 与索引、Redis 键设计；部署文档登记 RocketMQ 服务/环境变量/增量 DDL 规划
-- [ ] **Phase 2 Foundational**：Compose 新增 RocketMQ namesrv/broker + broker.conf；pom 接入 RocketMQ 客户端（验证 Spring Boot 3.2.5 兼容）；application.yml/prod 增加 rocketmq 与 `app.feed.*` 配置；`house_design.sql` 更新表结构 + `t_feed_outbox`，存量库执行增量 DDL；实体/Mapper/DTO/常量/游标工具/Lua 脚本
-- [ ] **Phase 3（US1 普通作者写扩散 + 游标关注流）**：发帖同事务写 outbox + 分发模式判定；outbox 中继与扇出消费（分页拉粉丝批量 ZADD、断点续跑）；关注流游标分页 + 首屏推进水位；关注回填/取关清理；未读水位差；Controller 契约升级；前端关注 Tab 加载更多
-- [ ] **Phase 4（US2 超大 V 读扩散 + 推拉合并）**：阈值动态判定固化；`feed:pull_authors:{userId}` 维护与跨阈值同步任务；读链路推/拉合并去重游标分页；未读叠加拉模式；关注历史帖口径校验
-- [ ] **Phase 5（US3 点赞实时计数 + 有序落库 + 延迟回写）**：Lua 原子切换与缓存回填；顺序消息消费落库 `t_post_like`；延迟消息绝对回写 `t_post.like_count`；列表/详情点赞数/点赞态读缓存；失败降级/回滚；前端乐观更新对齐
-- [ ] **Phase 6（US4 故障降级 + 扇出不丢 + 定时对账）**：`LikeReconcileJob` 以 `t_post_like` 为最终事实修正；outbox 重试/超时重发/续跑；Redis/MQ 降级与 503 兜底；单元测试与故障冒烟
-- [ ] **Phase 7 收尾**：文档一致性复查、`mvn clean test` + `npm run build`、quickstart 全量冒烟、代码自查
+- [x] **Phase 2 Foundational（2026-12-19 完成）**：Compose 新增 RocketMQ namesrv/broker + `deploy/rocketmq/broker.conf`；pom 接入 `rocketmq-spring-boot-starter:2.3.1`；application.yml/prod 增加 rocketmq 与 `app.feed.*` 配置及 `FeedProperties`；`house_design.sql` 更新 `t_post`/`t_follow`/`t_post_like` 并追加 `t_feed_outbox`，本地存量库完成增量 DDL；实体/Mapper/DTO/消息体/`FeedConstants`/`FeedCursorCodec`/Lua 脚本就绪
+- [x] **Phase 3（US1 普通作者写扩散 + 游标关注流，2026-12-19 完成）**：发帖同事务写 outbox + 分发模式判定；outbox 中继与扇出消费（分页拉粉丝批量 ZADD、断点续跑）；关注流游标分页 + 首屏推进水位；关注回填/取关清理；未读水位差；Controller 契约升级；前端关注 Tab 加载更多
+- [x] **Phase 4（US2 超大 V 读扩散 + 推拉合并，2026-12-19 完成）**：阈值动态判定固化；`feed:pull_authors:{userId}` 维护与 `FeedTierSyncJob` 跨阈值同步；读链路推/拉合并去重游标分页；未读叠加拉模式；关注历史帖口径校验
+- [x] **Phase 5（US3 点赞实时计数 + 有序落库 + 延迟回写，2026-12-19 完成）**：Lua 原子切换与缓存回填；顺序消息消费落库 `t_post_like`；延迟消息绝对回写 `t_post.like_count`；列表/详情点赞数/点赞态读缓存；失败降级/回滚；前端乐观更新对齐
+- [x] **Phase 6（US4 故障降级 + 扇出不丢 + 定时对账，2026-12-19 完成）**：`LikeReconcileJob` 以 `t_post_like` 为最终事实修正；outbox 重试/超时重发/续跑；Redis/MQ 降级与 503 兜底；`FeedDeliveryModeTest` 单元测试与故障冒烟（停 Redis/停 broker/游标重放）
+- [x] **Phase 7 收尾（2026-12-19 完成）**：文档一致性复查（接口/数据库/部署/TODO）；`mvn clean test`（33 用例）与 `npm run build` 通过；quickstart 冒烟（推/拉/游标/并发点赞/故障/对账）通过；代码自查完成
 
 ### 架构四问评审口径（保留，供实现/面试复用）
 

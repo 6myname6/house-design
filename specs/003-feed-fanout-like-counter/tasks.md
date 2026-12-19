@@ -132,9 +132,9 @@ description: "Task list for 高并发关注动态流与点赞计数改造"
 
 **Purpose**: 文档回写、全量验证与交付说明。
 
-- [ ] T038 [P] 文档一致性复查：`docs/接口文档.md` 字段与 `FeedPageResult`/`LikeResult` DTO 逐字一致；`docs/数据库设计.md` 与 `house_design.sql`、`data-model.md` 一致；`docs/部署文档.md` 与 `deploy/docker-compose.yml`、`application.yml` 环境变量一致；`docs/TODO.md` 更新任务状态
-- [ ] T039 执行验证：`cwd=backend` 运行 `mvn clean test`（`backend/src/test/java/`）；`cwd=frontend` 运行 `npm run build`（`frontend/`）；按 `specs/003-feed-fanout-like-counter/quickstart.md` 完成推/拉/游标/并发点赞/故障/对账冒烟并记录结果
-- [ ] T040 代码自查 `backend/src/main/java/com/housedesign/`、`frontend/src/`、`deploy/`：无硬编码密钥/内网地址；新增类/方法/字段注释齐全；Controller 未注入 Mapper；日志无敏感信息；未提交构建产物与无关文件
+- [x] T038 [P] 文档一致性复查：`docs/接口文档.md` 字段与 `FeedPageResult`/`LikeResult` DTO 逐字一致；`docs/数据库设计.md` 与 `house_design.sql`、`data-model.md` 一致；`docs/部署文档.md` 与 `deploy/docker-compose.yml`、`application.yml` 环境变量一致；`docs/TODO.md` 更新任务状态（已修正各文档中 C-13「规划中/待 Phase 2」等过期状态，补齐 `FEED_*` 环境变量表与 C-13 变更记录）
+- [x] T039 执行验证：`cwd=backend` 运行 `mvn clean test`（`backend/src/test/java/`）；`cwd=frontend` 运行 `npm run build`（`frontend/`）；按 `specs/003-feed-fanout-like-counter/quickstart.md` 完成推/拉/游标/并发点赞/故障/对账冒烟并记录结果（2026-12-19：`mvn clean test` 33 用例全过；`npm run build` 成功；写扩散/关注回填/游标分页、低阈值读扩散 `delivery_mode=1` 无 outbox + 推拉合并翻页、40 并发点赞最终一致与延迟回写、停 Redis/停 broker 降级、对账修复 88888/99999→2、游标归零重放幂等均通过）
+- [x] T040 代码自查 `backend/src/main/java/com/housedesign/`、`frontend/src/`、`deploy/`：无硬编码密钥/内网地址；新增类/方法/字段注释齐全；Controller 未注入 Mapper；日志无敏感信息；未提交构建产物与无关文件（已检索密钥/内网地址模式零命中，Controller 目录无 Mapper 引用，新增类与字段注释齐全，降级/对账日志仅含 ID 与计数）
 
 ---
 
