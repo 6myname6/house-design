@@ -100,18 +100,76 @@
               v-if="m.content"
               class="bubble-text markdown-body"
               v-html="renderMarkdown(m.content)"
+              @click="onAnswerClick(m, $event)"
             ></div>
-            <!-- 知识库出处：仅当后端返回 citations 时展示，编号与回答里的 [S1]…[Sn] 对应 -->
-            <div v-if="m.citations && m.citations.length" class="citation-list">
-              <p class="citation-kicker">出处 / Sources</p>
-              <div v-for="(c, ci) in m.citations" :key="`${m.id}-${ci}`" class="citation-item">
-                <span class="citation-no">S{{ ci + 1 }}</span>
-                <span class="citation-main">
-                  <span class="citation-title">{{ c.title }}</span>
-                  <span v-if="c.heading" class="citation-heading">{{ c.heading }}</span>
+            <!-- 知识库出处：点击入口向下折叠/展开引用详情，编号与回答里的 [S1]…[Sn] 对应 -->
+            <template v-if="m.citations && m.citations.length">
+              <button
+                type="button"
+                class="citation-trigger"
+                :class="{ 'is-active': isCitationExpanded(m.id) }"
+                :aria-expanded="isCitationExpanded(m.id)"
+                :aria-controls="`citation-panel-${m.id}`"
+                @click="toggleCitationExpand(m)"
+              >
+                <span class="citation-trigger-kicker">出处 / Sources</span>
+                <span class="citation-trigger-meta">
+                  <span v-for="(c, ci) in m.citations" :key="`${m.id}-${ci}`" class="citation-chip">S{{ ci + 1 }}</span>
+                  <span class="citation-trigger-text">{{ isCitationExpanded(m.id) ? '收起溯源' : '展开溯源' }}</span>
+                  <svg
+                    class="citation-trigger-arrow"
+                    :class="{ 'is-open': isCitationExpanded(m.id) }"
+                    viewBox="0 0 24 24"
+                    width="14"
+                    height="14"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M6 9l6 6 6-6" />
+                  </svg>
                 </span>
+              </button>
+              <div
+                :id="`citation-panel-${m.id}`"
+                class="citation-fold"
+                :class="{ 'is-open': isCitationExpanded(m.id) }"
+              >
+                <div class="citation-fold-inner">
+                  <div class="citation-panel">
+                    <article
+                      v-for="(c, ci) in m.citations"
+                      :id="`cite-card-${m.id}-${ci}`"
+                      :key="`${m.id}-${ci}`"
+                      class="cite-card"
+                      :class="{ active: focusedCitation.messageId === m.id && focusedCitation.index === ci }"
+                    >
+                      <header class="cite-card-head">
+                        <span class="cite-no">S{{ ci + 1 }}</span>
+                        <div class="cite-card-source">
+                          <p class="cite-title">{{ c.title || '未命名文档' }}</p>
+                          <p v-if="c.heading" class="cite-heading">{{ c.heading }}</p>
+                        </div>
+                      </header>
+                      <p v-if="c.snippet" class="cite-snippet">{{ c.snippet }}</p>
+                      <footer class="cite-card-foot">
+                        <router-link
+                          v-if="c.documentId"
+                          :to="`/knowledge/${c.documentId}`"
+                          class="cite-link"
+                        >
+                          查看文档原文 →
+                        </router-link>
+                        <span v-if="c.chunkId" class="cite-chunk mono">CHUNK {{ c.chunkId }}</span>
+                      </footer>
+                    </article>
+                  </div>
+                </div>
               </div>
-            </div>
+            </template>
             <!-- AI 正在输入 -->
             <div v-if="m.pending" class="typing" aria-label="AI 正在输入">
               <span></span><span></span><span></span>
@@ -337,6 +395,8 @@ async function retry(index) {
   // 找上一条用户消息取回原始提问
   const userMsg = [...messages.value].slice(0, index).reverse().find((m) => m.role === 'user')
   if (!userMsg) return
+  // 重试会清空引用，先收起该回答的引用详情，避免展开区残留旧引用
+  collapseCitationExpand(aiMsg.id)
   aiMsg.error = ''
   aiMsg.pending = true
   aiMsg.content = ''
@@ -397,6 +457,54 @@ async function openSession(id) {
   aiStore.switchSession(id)
   await nextTick()
   scrollToBottom()
+}
+
+// ---------- 引用溯源：按回答向下折叠展开 ----------
+// 每条回答独立记录展开状态，key 为消息 ID；未命中视为收起
+const citationExpanded = ref({})
+// 通过 [S1] 标记定位时的高亮目标；messageId 为 null 表示无高亮
+const focusedCitation = ref({ messageId: null, index: -1 })
+
+// 判断指定回答的引用详情是否已展开
+function isCitationExpanded(messageId) {
+  return Boolean(citationExpanded.value[messageId])
+}
+
+// 切换指定回答的引用详情展开状态；收起时同步清除该回答的高亮
+function toggleCitationExpand(msg) {
+  if (!msg?.citations?.length) return
+  const nextExpanded = !isCitationExpanded(msg.id)
+  citationExpanded.value = { ...citationExpanded.value, [msg.id]: nextExpanded }
+  if (!nextExpanded && focusedCitation.value.messageId === msg.id) {
+    focusedCitation.value = { messageId: null, index: -1 }
+  }
+}
+
+// 收起指定回答的引用详情（重试清空引用时调用）
+function collapseCitationExpand(messageId) {
+  if (!citationExpanded.value[messageId]) return
+  const next = { ...citationExpanded.value }
+  delete next[messageId]
+  citationExpanded.value = next
+  if (focusedCitation.value.messageId === messageId) {
+    focusedCitation.value = { messageId: null, index: -1 }
+  }
+}
+
+// 点击回答内的 [S1]…[Sn] 引用标记：向下展开该回答的引用详情并定位高亮对应出处
+function onAnswerClick(msg, event) {
+  const target = event.target instanceof Element ? event.target.closest('.citation-ref') : null
+  if (!target || !msg.citations?.length) return
+  const index = Number(target.getAttribute('data-citation-index'))
+  if (!Number.isInteger(index) || index < 0 || index >= msg.citations.length) return
+  citationExpanded.value = { ...citationExpanded.value, [msg.id]: true }
+  focusedCitation.value = { messageId: msg.id, index }
+  nextTick(() => {
+    document.getElementById(`cite-card-${msg.id}-${index}`)?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest'
+    })
+  })
 }
 
 // 相对时间：今天显示时分，昨天显式标注，更早显示月-日
@@ -816,27 +924,122 @@ onUnmounted(() => {
   border: 1px solid var(--hd-neutral-200);
 }
 
-/* AI 回复的出处清单：细发线分隔，等宽编号，视觉上不抢正文 */
-.citation-list {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--hd-neutral-200);
+/* 回答正文内的 [S1]…[Sn] 引用标记：纯文字可点击，不加外框，悬浮显示下划线 */
+.markdown-body :deep(.citation-ref) {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--hd-primary-700);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  vertical-align: baseline;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+  transition: color var(--hd-duration-fast) ease-out,
+              text-decoration-color var(--hd-duration-fast) ease-out;
 }
-.citation-kicker {
-  margin: 0 0 8px;
+.markdown-body :deep(.citation-ref:hover) {
+  color: var(--hd-primary-900);
+  text-decoration-color: currentColor;
+}
+
+/* AI 回复的出处入口：细发线分隔，点击向下展开/收起引用详情 */
+.citation-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px 0 0;
+  border: none;
+  border-top: 1px solid var(--hd-neutral-200);
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.citation-trigger-kicker {
+  flex-shrink: 0;
   font-family: var(--hd-font-mono);
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--hd-neutral-500);
 }
-.citation-item {
+.citation-trigger-meta {
   display: flex;
-  gap: 8px;
-  align-items: baseline;
-  padding: 3px 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
-.citation-no {
+.citation-chip {
+  font-family: var(--hd-font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 1px 4px;
+  border: 1px solid var(--hd-primary-200);
+  border-radius: 3px;
+  color: var(--hd-primary-600);
+}
+.citation-trigger-text {
+  font-size: var(--hd-text-overline);
+  letter-spacing: 0.06em;
+  color: var(--hd-neutral-500);
+  transition: color var(--hd-duration-fast) ease-out;
+}
+.citation-trigger-arrow {
+  flex-shrink: 0;
+  color: var(--hd-primary-600);
+  transition: transform var(--hd-duration-slow) cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.citation-trigger-arrow.is-open {
+  transform: rotate(180deg);
+}
+.citation-trigger:hover .citation-trigger-text,
+.citation-trigger.is-active .citation-trigger-text {
+  color: var(--hd-primary-700);
+}
+
+/* ---------- 引用溯源：向下折叠展开 ---------- */
+.citation-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.26s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.citation-fold.is-open { grid-template-rows: 1fr; }
+.citation-fold-inner { overflow: hidden; }
+.citation-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+.cite-card {
+  padding: 10px 12px;
+  border: var(--hd-hairline);
+  border-left: 2px solid var(--hd-primary-200);
+  border-radius: var(--hd-radius-base);
+  background: var(--hd-paper);
+  transition: border-color var(--hd-duration-fast) ease-out,
+              background-color var(--hd-duration-fast) ease-out;
+}
+.cite-card.active {
+  border-left-color: var(--hd-primary-600);
+  background: var(--hd-neutral-100);
+}
+.cite-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.cite-no {
   flex: none;
   font-family: var(--hd-font-mono);
   font-size: 11px;
@@ -846,21 +1049,48 @@ onUnmounted(() => {
   border-radius: 3px;
   color: var(--hd-primary-600);
 }
-.citation-main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 13px;
+.cite-card-source { min-width: 0; }
+.cite-title {
+  margin: 0;
+  font-size: var(--hd-text-body);
+  line-height: 1.5;
   color: var(--hd-primary-900);
+  word-break: break-word;
 }
-.citation-heading {
+.cite-heading {
+  margin: 2px 0 0;
   font-size: 12px;
   color: var(--hd-neutral-500);
 }
-.citation-heading::before {
-  content: '·';
-  margin-right: 6px;
+.cite-snippet {
+  margin: 10px 0 0;
+  font-size: var(--hd-text-caption);
+  line-height: var(--hd-text-caption-line);
+  color: var(--hd-neutral-700);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cite-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hd-space-1);
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: var(--hd-hairline);
+}
+.cite-link {
+  color: var(--hd-primary-700);
+  font-size: var(--hd-text-overline);
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  transition: color var(--hd-duration-fast) ease-out;
+}
+.cite-link:hover { color: var(--hd-primary-900); }
+.cite-chunk {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--hd-neutral-400);
 }
 
 /* AI 正在输入三点：陶土 */
