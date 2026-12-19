@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.housedesign.Service.FeedService;
 import com.housedesign.Service.FollowService;
+import com.housedesign.Service.LikeCounterService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.FeedConstants;
 import com.housedesign.common.FeedCursorCodec;
@@ -26,10 +27,8 @@ import com.housedesign.config.FeedProperties;
 import com.housedesign.dto.response.FeedPageResult;
 import com.housedesign.dto.response.PostResponse;
 import com.housedesign.entity.Post;
-import com.housedesign.entity.PostLike;
 import com.housedesign.entity.User;
 import com.housedesign.mapper.FollowMapper;
-import com.housedesign.mapper.PostLikeMapper;
 import com.housedesign.mapper.PostMapper;
 import com.housedesign.mapper.UserMapper;
 
@@ -52,8 +51,8 @@ public class FeedServiceImpl implements FeedService {
     private final PostMapper postMapper;
     /** 用户表 Mapper，用于批量补全作者昵称头像。 */
     private final UserMapper userMapper;
-    /** 帖子点赞 Mapper，用于批量补全当前用户点赞状态。 */
-    private final PostLikeMapper postLikeMapper;
+    /** 点赞计数服务，用于批量读取帖子实时点赞数与当前用户点赞状态。 */
+    private final LikeCounterService likeCounterService;
     /** 关注服务，用于首次加载推进已读水位与数据库降级时查询关注列表。 */
     private final FollowService followService;
     /** 关注关系 Mapper，用于读扩散作者集合缓存缺失时从数据库重建。 */
@@ -258,10 +257,10 @@ public class FeedServiceImpl implements FeedService {
         Set<Long> authorIds = posts.stream().map(Post::getUserId).collect(Collectors.toSet());
         Map<Long, User> authorMap = userMapper.selectBatchIds(authorIds).stream()
                 .collect(Collectors.toMap(User::getId, user -> user));
-        Set<Long> likedPostIds = postLikeMapper.selectList(new LambdaQueryWrapper<PostLike>()
-                .eq(PostLike::getUserId, viewerId)
-                .in(PostLike::getPostId, posts.stream().map(Post::getId).toList()))
-                .stream().map(PostLike::getPostId).collect(Collectors.toSet());
+        List<Long> postIds = posts.stream().map(Post::getId).toList();
+        // 点赞数与点赞状态优先读 Redis 缓存，缺失由 LikeCounterService 回源数据库
+        Map<Long, Integer> likeCounts = likeCounterService.getLikeCounts(postIds);
+        Set<Long> likedPostIds = likeCounterService.getLikedPostIds(viewerId, postIds);
         List<PostResponse> records = new ArrayList<>(posts.size());
         for (Post post : posts) {
             User author = authorMap.get(post.getUserId());
@@ -275,7 +274,8 @@ public class FeedServiceImpl implements FeedService {
             resp.setAuthorAvatar(author.getAvatar());
             resp.setContent(post.getContent());
             resp.setImages(post.getImages());
-            resp.setLikeCount(post.getLikeCount());
+            resp.setLikeCount(likeCounts.getOrDefault(post.getId(),
+                    post.getLikeCount() == null ? 0 : post.getLikeCount()));
             resp.setCommentCount(post.getCommentCount());
             resp.setLikedByMe(likedPostIds.contains(post.getId()));
             resp.setCreatedAt(post.getCreatedAt());

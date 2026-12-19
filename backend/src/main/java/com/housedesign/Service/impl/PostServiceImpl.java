@@ -14,6 +14,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.housedesign.Service.FeedService;
+import com.housedesign.Service.LikeCounterService;
 import com.housedesign.Service.PostService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.BusinessException;
@@ -75,16 +76,19 @@ public class PostServiceImpl implements PostService {
     private final FollowMapper followMapper;
     /** Feed 配置，提供推/拉分发阈值。 */
     private final FeedProperties feedProperties;
+    /** 点赞计数服务：实时点赞切换、批量读取实时计数与点赞状态。 */
+    private final LikeCounterService likeCounterService;
 
     /**
      * 将帖子实体转换为响应体。
      *
      * @param post 帖子实体及冗余计数
      * @param user 帖子作者
+     * @param likeCount 实时点赞数，由调用方批量查询后传入
      * @param likedByMe 当前用户是否已点赞，由调用方批量查询后传入
      * @return 不包含评论列表的帖子响应
      */
-    private PostResponse toResponse(Post post, User user, boolean likedByMe) {
+    private PostResponse toResponse(Post post, User user, int likeCount, boolean likedByMe) {
         PostResponse postResponse = new PostResponse();
         postResponse.setAuthorAvatar(user.getAvatar());
         postResponse.setAuthorName(user.getNickname());
@@ -94,7 +98,7 @@ public class PostServiceImpl implements PostService {
         postResponse.setCreatedAt(post.getCreatedAt());
         postResponse.setId(post.getId());
         postResponse.setImages(post.getImages());
-        postResponse.setLikeCount(post.getLikeCount());
+        postResponse.setLikeCount(likeCount);
         postResponse.setLikedByMe(likedByMe);
         postResponse.setUserId(user.getId());
         return postResponse;
@@ -166,19 +170,6 @@ public class PostServiceImpl implements PostService {
                         .eq(CommentLike::getUserId, userId)) > 0;
     }
 
-    /**
-     * 判断当前登录用户是否已点赞指定帖子。
-     *
-     * @param postId 帖子 ID
-     * @return 存在当前用户点赞记录时返回 true
-     */
-    private boolean isPostLiked(Long postId) {
-        return postLikeMapper.selectCount(
-                new LambdaQueryWrapper<PostLike>()
-                        .eq(PostLike::getPostId, postId)
-                        .eq(PostLike::getUserId, UserContext.getUserId())) > 0;
-    }
-
     // 业务方法
 
     /**
@@ -222,8 +213,8 @@ public class PostServiceImpl implements PostService {
         }
         log.info("发帖成功：postId={}, userId={}, deliveryMode={}", post.getId(), userId, deliveryMode);
 
-        // 包装响应数据（刚发布的新帖，自己尚未点赞）
-        return toResponse(post, user, false);
+        // 包装响应数据（刚发布的新帖初始点赞数为 0，自己尚未点赞）
+        return toResponse(post, user, 0, false);
     }
 
     /**
@@ -259,26 +250,15 @@ public class PostServiceImpl implements PostService {
                 new LambdaQueryWrapper<Post>()
                         .eq(mine, Post::getUserId, userId)
                         .orderByDesc(Post::getCreatedAt));
-        // 2. 批量查当前用户对本页帖子的点赞记录（一次 IN 查询，避免逐帖 N+1）
-        List<Post> pagePosts = page.getRecords();
-        Set<Long> likedPostIds = pagePosts.isEmpty() ? Set.of()
-                : postLikeMapper.selectList(new LambdaQueryWrapper<PostLike>()
-                        .eq(PostLike::getUserId, userId)
-                        .in(PostLike::getPostId,
-                                pagePosts.stream().map(Post::getId).toList()))
-                        .stream().map(PostLike::getPostId).collect(Collectors.toSet());
-        // 3. 当前页帖子转响应体（补作者信息 + 真实点赞态）
-        List<PostResponse> records = pagePosts.stream()
-                .map(post -> toResponse(post, userMapper.selectById(post.getUserId()),
-                        likedPostIds.contains(post.getId())))
-                .toList();
-        // 4. 返回总数 + 当前页数据
-        log.info("帖子列表查询完成：userId={}, total={}, pageCount={}", userId, page.getTotal(), records.size());
-        return new PageResult<>(page.getTotal(), records);
+        // 2. 批量装配作者、实时点赞数与点赞状态，返回总数 + 当前页数据
+        PageResult<PostResponse> result = toPostPage(page, userId);
+        log.info("帖子列表查询完成：userId={}, total={}, pageCount={}",
+                userId, page.getTotal(), result.getRecords().size());
+        return result;
     }
 
     /**
-     * 把当前页帖子批量装配为响应体：一次批量查作者、一次批量查当前用户点赞态，避免 N+1。
+     * 把当前页帖子批量装配为响应体：一次批量查作者，一次批量读取实时点赞数与当前用户点赞状态，避免 N+1。
      *
      * @param page 帖子分页结果
      * @param viewerId 当前登录用户 ID
@@ -292,12 +272,15 @@ public class PostServiceImpl implements PostService {
         Set<Long> authorIds = pagePosts.stream().map(Post::getUserId).collect(Collectors.toSet());
         Map<Long, User> authorMap = userMapper.selectBatchIds(authorIds).stream()
                 .collect(Collectors.toMap(User::getId, u -> u));
-        Set<Long> likedPostIds = postLikeMapper.selectList(new LambdaQueryWrapper<PostLike>()
-                .eq(PostLike::getUserId, viewerId)
-                .in(PostLike::getPostId, pagePosts.stream().map(Post::getId).toList()))
-                .stream().map(PostLike::getPostId).collect(Collectors.toSet());
+        List<Long> postIds = pagePosts.stream().map(Post::getId).toList();
+        // 点赞数与点赞状态优先读 Redis 缓存，缺失由 LikeCounterService 回源数据库
+        Map<Long, Integer> likeCounts = likeCounterService.getLikeCounts(postIds);
+        Set<Long> likedPostIds = likeCounterService.getLikedPostIds(viewerId, postIds);
         List<PostResponse> records = pagePosts.stream()
-                .map(post -> toResponse(post, authorMap.get(post.getUserId()), likedPostIds.contains(post.getId())))
+                .map(post -> toResponse(post, authorMap.get(post.getUserId()),
+                        likeCounts.getOrDefault(post.getId(),
+                                post.getLikeCount() == null ? 0 : post.getLikeCount()),
+                        likedPostIds.contains(post.getId())))
                 .toList();
         return new PageResult<>(page.getTotal(), records);
     }
@@ -346,8 +329,12 @@ public class PostServiceImpl implements PostService {
             log.warn("查询帖子详情失败-帖子不存在：postId={}, userId={}", id, userId);
             throw new BusinessException(404, "抱歉，帖子不存在了~");
         }
-        // 2.补作者信息 + 当前用户点赞态，复用列表同一套响应装配逻辑
-        return toResponse(post, userMapper.selectById(post.getUserId()), isPostLiked(id));
+        // 2.补作者信息 + 实时点赞数与当前用户点赞态（Redis 优先，缺失回源数据库）
+        List<Long> postIds = List.of(id);
+        int likeCount = likeCounterService.getLikeCounts(postIds)
+                .getOrDefault(id, post.getLikeCount() == null ? 0 : post.getLikeCount());
+        boolean likedByMe = likeCounterService.getLikedPostIds(userId, postIds).contains(id);
+        return toResponse(post, userMapper.selectById(post.getUserId()), likeCount, likedByMe);
     }
 
     /**
@@ -505,19 +492,34 @@ public class PostServiceImpl implements PostService {
     }
 
     /**
-     * 切换当前用户对帖子的点赞状态，并以原子 SQL 增减帖子冗余点赞数。
+     * 切换当前用户对帖子的点赞状态（C-13）。
      *
-     * <p>并发插入触发唯一键冲突时按已点赞幂等处理；取消点赞使用 GREATEST 防止计数为负。</p>
+     * <p>委托 LikeCounterService：Redis Lua 原子切换实时计数，点赞关系经顺序消息异步落库，
+     * 计数经延迟消息回写；Redis 不可用时的旧同步链路保留为 {@link #togglePostLikeInDb(Long)}。</p>
+     *
+     * @param postId 帖子 ID
+     * @return 实时点赞数及切换后的点赞状态
+     * @throws BusinessException 帖子不存在时返回 404；缓存与消息降级均失败返回 503
+     */
+    @Override
+    public LikeResult togglePostLike(Long postId) {
+        return likeCounterService.toggleLike(postId);
+    }
+
+    /**
+     * 既有同步点赞链路（C-13 保留作降级路径）：事务内写 t_post_like 并原子增减 t_post.like_count。
+     *
+     * <p>并发插入触发唯一键冲突时按已点赞幂等处理；取消点赞使用 GREATEST 防止计数为负。
+     * 当前主链路已由 LikeCounterService 替代，本方法预留给 US4 故障降级接入。</p>
      *
      * @param postId 帖子 ID
      * @return 实时统计的帖子点赞数及切换后的点赞状态
      * @throws BusinessException 帖子不存在时返回 404
      */
-    @Override
     @Transactional(rollbackFor = Exception.class)
-    public LikeResult togglePostLike(Long postId) {
+    private LikeResult togglePostLikeInDb(Long postId) {
         Long userId = UserContext.getUserId();// 当前用户id
-        log.info("帖子点赞切换：postId={}, userId={}", postId, userId);
+        log.info("帖子点赞降级切换：postId={}, userId={}", postId, userId);
         Post post = postMapper.selectById(postId);// 将要操作的帖子
         // 1.校验帖子是否存在
         if (post == null) {
