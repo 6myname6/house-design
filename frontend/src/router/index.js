@@ -105,6 +105,12 @@ const routes = [
     component: () => import('../views/KnowledgeBase.vue')
   },
   {
+    // 知识库文章详情页：展示文章完整正文与元信息
+    path: '/knowledge/:id',
+    name: 'KnowledgeDetail',
+    component: () => import('../views/KnowledgeDetail.vue')
+  },
+  {
     path: '/profile',
     name: 'Profile',
     component: () => import('../views/Profile.vue')

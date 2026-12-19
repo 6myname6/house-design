@@ -22,6 +22,7 @@ import com.housedesign.Service.KbIngestService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.BusinessException;
 import com.housedesign.common.kb.KbVectorStore;
+import com.housedesign.dto.response.KbDocumentContentResponse;
 import com.housedesign.dto.response.KbDocumentCreateResponse;
 import com.housedesign.dto.response.KbDocumentResponse;
 import com.housedesign.dto.response.PageResult;
@@ -55,6 +56,9 @@ public class KbDocumentServiceImpl implements KbDocumentService {
     /** 入库中间态：这些状态下任务仍在线程池里，删除或重建会产生孤儿数据 */
     private static final List<KbDocumentStatus> INGESTING_STATUSES = List.of(
             KbDocumentStatus.PENDING, KbDocumentStatus.PARSING, KbDocumentStatus.INDEXING);
+
+    /** 搜索关键词最大长度，与接口文档约定一致 */
+    private static final int MAX_KEYWORD_LENGTH = 100;
 
     /** 文档元数据 Mapper，负责创建、查询、状态 CAS 和删除。 */
     private final KbDocumentMapper kbDocumentMapper;
@@ -242,6 +246,66 @@ public class KbDocumentServiceImpl implements KbDocumentService {
         return response;
     }
 
+    /**
+     * 加载当前用户有权查看的文档。
+     *
+     * <p>公开文档所有登录用户可见；私有文档仅上传者本人可见，无权访问时统一按 404 处理。</p>
+     *
+     * @param id 文档 ID
+     * @return 文档实体
+     * @throws BusinessException 文档不存在或无权访问私有文档时返回 404
+     */
+    private KbDocument loadVisibleDocument(Long id) {
+        Long userId = UserContext.getUserId();
+        KbDocument doc = kbDocumentMapper.selectById(id);
+        if (doc == null) {
+            throw new BusinessException(404, "文档不存在");
+        }
+        // 无权访问私有文档时同样返回 404，不暴露该文档是否存在
+        if (doc.getVisibility() == KbVisibility.PRIVATE && !userId.equals(doc.getOwnerUserId())) {
+            throw new BusinessException(404, "文档不存在");
+        }
+        return doc;
+    }
+
+    /**
+     * 从当前版本的有效分块按顺序拼接文档正文，并保留章节标题。
+     *
+     * @param doc 文档实体
+     * @return 拼接后的正文；当前版本没有有效分块时返回 null
+     */
+    private String assembleContentFromChunks(KbDocument doc) {
+        int version = doc.getVersion() == null ? 1 : doc.getVersion();
+        List<KbChunk> chunks = kbChunkMapper.selectList(
+                new LambdaQueryWrapper<KbChunk>()
+                        .eq(KbChunk::getDocumentId, doc.getId())
+                        .eq(KbChunk::getVersion, version)
+                        .eq(KbChunk::getIsActive, true)
+                        .orderByAsc(KbChunk::getChunkNo));
+        if (chunks.isEmpty()) {
+            return null;
+        }
+        StringBuilder content = new StringBuilder();
+        String lastHeading = null;
+        for (KbChunk chunk : chunks) {
+            String renderedHeading = isBlank(chunk.getHeading()) ? null : chunk.getHeading();
+            if (renderedHeading != null && !renderedHeading.equals(lastHeading)) {
+                if (content.length() > 0) {
+                    content.append("\n\n");
+                }
+                content.append("## ").append(renderedHeading);
+            }
+            lastHeading = renderedHeading;
+            if (!isBlank(chunk.getContent())) {
+                if (content.length() > 0) {
+                    content.append("\n\n");
+                }
+                content.append(chunk.getContent());
+            }
+        }
+        return content.length() == 0 ? null : content.toString();
+    }
+
     // ==================== 接口实现 ====================
 
     /**
@@ -358,30 +422,55 @@ public class KbDocumentServiceImpl implements KbDocumentService {
      */
     @Override
     public KbDocumentResponse getKbDetail(Long id) {
-        Long userId = UserContext.getUserId();
-        KbDocument doc = kbDocumentMapper.selectById(id);
-        if (doc == null) {
-            throw new BusinessException(404, "文档不存在");
-        }
-        // 无权访问私有文档时同样返回 404，不暴露该文档是否存在
-        if (doc.getVisibility() == KbVisibility.PRIVATE && !userId.equals(doc.getOwnerUserId())) {
-            throw new BusinessException(404, "文档不存在");
-        }
-        return toResponse(doc);
+        return toResponse(loadVisibleDocument(id));
     }
 
     /**
-     * 分页查询公开文档和当前用户自己的文档，可按状态过滤并按 ID 倒序排列。
+     * 查询文档内容详情：优先返回原始录入正文，文件来源则由当前版本有效分块拼接。
+     *
+     * @param id 文档 ID
+     * @return 文档元数据与完整正文
+     * @throws BusinessException 文档不存在或无权访问私有文档时返回 404
+     */
+    @Override
+    public KbDocumentContentResponse getKbDocumentContent(Long id) {
+        KbDocument doc = loadVisibleDocument(id);
+        String content = doc.getRawContent();
+        if (isBlank(content)) {
+            content = assembleContentFromChunks(doc);
+        }
+        KbDocumentContentResponse response = new KbDocumentContentResponse();
+        response.setId(doc.getId());
+        response.setTitle(doc.getTitle());
+        response.setSourceType(doc.getSourceType());
+        response.setFileName(doc.getFileName());
+        response.setVisibility(doc.getVisibility());
+        response.setStatus(doc.getStatus());
+        response.setErrorMessage(doc.getErrorMessage());
+        response.setVersion(doc.getVersion());
+        response.setChunkCount(doc.getChunkCount());
+        response.setCreatedAt(doc.getCreatedAt());
+        response.setContent(content);
+        return response;
+    }
+
+    /**
+     * 分页查询公开文档和当前用户自己的文档，可按状态和关键词过滤并按 ID 倒序排列。
      *
      * @param pageNum 页码，从 1 开始
      * @param pageSize 每页条数
      * @param status 可选状态过滤值，空白表示不过滤
+     * @param keyword 可选关键词，匹配标题、文件名、原始正文或当前版本有效分块正文；空白表示不过滤
      * @return 当前页文档响应及总数
-     * @throws BusinessException status 非空白但不是合法状态时返回 400
+     * @throws BusinessException status 非空白但不是合法状态、或关键词超长时返回 400
      */
     @Override
-    public PageResult<KbDocumentResponse> getKbList(int pageNum, int pageSize, String status) {
+    public PageResult<KbDocumentResponse> getKbList(int pageNum, int pageSize, String status, String keyword) {
         Long userId = UserContext.getUserId();
+        String kw = isBlank(keyword) ? null : keyword.trim();
+        if (kw != null && kw.length() > MAX_KEYWORD_LENGTH) {
+            throw new BusinessException(400, "搜索关键词最长 " + MAX_KEYWORD_LENGTH + " 字符");
+        }
 
         LambdaQueryWrapper<KbDocument> wrapper = new LambdaQueryWrapper<>();
         wrapper.and(q -> q.eq(KbDocument::getVisibility, KbVisibility.PUBLIC)
@@ -389,6 +478,13 @@ public class KbDocumentServiceImpl implements KbDocumentService {
                 .eq(KbDocument::getOwnerUserId, userId));
         if (!isBlank(status)) {
             wrapper.eq(KbDocument::getStatus, parseStatus(status));
+        }
+        if (kw != null) {
+            wrapper.apply("(title LIKE CONCAT('%', {0}, '%') OR file_name LIKE CONCAT('%', {1}, '%') "
+                    + "OR raw_content LIKE CONCAT('%', {2}, '%') OR EXISTS ("
+                    + "SELECT 1 FROM t_kb_chunk c WHERE c.document_id = t_kb_document.id "
+                    + "AND c.version = t_kb_document.version AND c.is_active = 1 "
+                    + "AND c.content LIKE CONCAT('%', {3}, '%')))", kw, kw, kw, kw);
         }
         wrapper.orderByDesc(KbDocument::getId);
 

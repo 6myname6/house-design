@@ -30,10 +30,11 @@ export function createKbDocument({ file, text, title, visibility }) {
  * @param {number} [params.pageNum]  页码，从 1 开始
  * @param {number} [params.pageSize] 每页条数，最大 50
  * @param {string} [params.status]   状态过滤：PENDING/PARSING/INDEXING/READY/FAILED
+ * @param {string} [params.keyword]  搜索关键词，匹配标题、文件名或正文，最长 100 字符
  * @returns {Promise<{total:number, records:Array}>}
  */
-export function listKbDocuments({ pageNum = 1, pageSize = 10, status } = {}) {
-  return request.get('/api/kb/documents', { params: { pageNum, pageSize, status } })
+export function listKbDocuments({ pageNum = 1, pageSize = 10, status, keyword } = {}) {
+  return request.get('/api/kb/documents', { params: { pageNum, pageSize, status, keyword } })
 }
 
 /**
@@ -44,6 +45,16 @@ export function listKbDocuments({ pageNum = 1, pageSize = 10, status } = {}) {
  */
 export function getKbDocument(id) {
   return request.get(`/api/kb/documents/${id}`)
+}
+
+/**
+ * 查询单个文档的完整正文内容。
+ *
+ * @param {number} id 文档 ID
+ * @returns {Promise<Object>} 文档元数据与完整正文
+ */
+export function getKbDocumentContent(id) {
+  return request.get(`/api/kb/documents/${id}/content`)
 }
 
 /**

@@ -100,7 +100,7 @@
       </div>
     </section>
 
-    <!-- 筛选与计数 -->
+    <!-- 筛选、搜索与计数 -->
     <div class="toolbar">
       <div class="filters">
         <button
@@ -114,7 +114,30 @@
           {{ f.label }}
         </button>
       </div>
-      <p class="toolbar-count">共 <span class="mono">{{ total }}</span> 篇</p>
+      <div class="toolbar-right">
+        <form class="search" role="search" @submit.prevent="applySearch">
+          <input
+            v-model="keyword"
+            class="search-input"
+            type="text"
+            maxlength="100"
+            placeholder="搜索标题或正文…"
+            aria-label="搜索知识库文章"
+            @input="onKeywordInput"
+          />
+          <button
+            v-if="keyword"
+            class="search-clear"
+            type="button"
+            aria-label="清空搜索"
+            @click="clearSearch"
+          >
+            ×
+          </button>
+          <button class="search-btn" type="submit">搜索</button>
+        </form>
+        <p class="toolbar-count">共 <span class="mono">{{ total }}</span> 篇</p>
+      </div>
     </div>
 
     <!-- 加载骨架 -->
@@ -135,10 +158,18 @@
 
     <!-- 空态 -->
     <div v-else-if="documents.length === 0" class="state-box hd-rise">
-      <p class="hd-overline">Empty</p>
-      <p class="state-title">还没有文档</p>
-      <p class="state-desc">上传装修资料或直接录入文本，AI 就能基于它回答并给出出处</p>
-      <button class="ink-btn" type="button" @click="formOpen = true">录入第一篇</button>
+      <template v-if="keyword.trim()">
+        <p class="hd-overline">No Result</p>
+        <p class="state-title">没有找到匹配的文章</p>
+        <p class="state-desc">没有标题或正文包含「{{ keyword.trim() }}」的文档</p>
+        <button class="text-btn" type="button" @click="clearSearch">清空搜索 →</button>
+      </template>
+      <template v-else>
+        <p class="hd-overline">Empty</p>
+        <p class="state-title">还没有文档</p>
+        <p class="state-desc">上传装修资料或直接录入文本，AI 就能基于它回答并给出出处</p>
+        <button class="ink-btn" type="button" @click="formOpen = true">录入第一篇</button>
+      </template>
     </div>
 
     <!-- 文档列表 -->
@@ -147,7 +178,12 @@
         v-for="(d, i) in documents"
         :key="d.id"
         class="doc hd-rise"
+        role="link"
+        tabindex="0"
+        :aria-label="`查看《${d.title}》内容详情`"
         :style="{ animationDelay: `${0.05 + i * 0.05}s` }"
+        @click="openDetail(d)"
+        @keydown.enter.self="openDetail(d)"
       >
         <span class="doc-no mono">{{ String((pageNum - 1) * pageSize + i + 1).padStart(2, '0') }}</span>
 
@@ -164,7 +200,7 @@
           <p v-if="d.status === 'FAILED' && d.errorMessage" class="doc-error">{{ d.errorMessage }}</p>
         </div>
 
-        <div class="doc-side">
+        <div class="doc-side" @click.stop>
           <span class="status" :class="statusClass(d.status)">{{ statusText(d.status) }}</span>
           <div class="doc-actions">
             <button
@@ -201,6 +237,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   createKbDocument,
@@ -208,6 +245,8 @@ import {
   listKbDocuments,
   reindexKbDocument
 } from '../api/kb'
+
+const router = useRouter()
 
 /** 单文件大小上限，与后端 MAX_FILE_BYTES 一致 */
 const MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -232,9 +271,14 @@ const total = ref(0)
 const pageNum = ref(1)
 const pageSize = ref(10)
 const statusFilter = ref('')
+const keyword = ref('')
 const loading = ref(false)
 const loadError = ref(false)
 const actingId = ref(null)
+/** 进行中的前台请求数量：全部结束后再收起骨架屏，避免静默轮询干扰加载态 */
+let foregroundPending = 0
+/** 请求序号：只采纳最后一次查询结果，防止慢请求覆盖新搜索结果 */
+let loadSeq = 0
 
 /* ---- 录入表单 ---- */
 const formOpen = ref(false)
@@ -246,9 +290,10 @@ const title = ref('')
 const visibility = ref('PUBLIC')
 const submitting = ref(false)
 
-/* ---- 轮询 ---- */
+/* ---- 轮询与搜索防抖 ---- */
 let timer = null
 let pollStartedAt = 0
+let searchTimer = null
 
 /** 当前页是否存在入库中的文档 */
 const hasActive = computed(() => documents.value.some((d) => ACTIVE_STATUSES.includes(d.status)))
@@ -264,7 +309,10 @@ const fileSizeText = computed(() => {
 onMounted(() => loadList())
 
 // 离开页面必须停表，否则后台会一直轮询
-onUnmounted(clearPolling)
+onUnmounted(() => {
+  clearPolling()
+  if (searchTimer) clearTimeout(searchTimer)
+})
 
 // 有入库中的文档就开轮询，全部到终态自动停止
 watch(hasActive, (active) => {
@@ -281,24 +329,33 @@ watch(hasActive, (active) => {
  * @param {boolean} silent 静默刷新（轮询用，不显示骨架屏）
  */
 async function loadList(silent = false) {
+  const seq = ++loadSeq
   if (!silent) {
+    foregroundPending += 1
     loading.value = true
     loadError.value = false
   }
   try {
+    const kw = keyword.value.trim()
     const data = await listKbDocuments({
       pageNum: pageNum.value,
       pageSize: pageSize.value,
-      status: statusFilter.value || undefined
+      status: statusFilter.value || undefined,
+      keyword: kw || undefined
     })
+    if (seq !== loadSeq) return
     documents.value = data.records || []
     total.value = data.total || 0
     loadError.value = false
   } catch {
+    if (seq !== loadSeq) return
     // 轮询中的偶发失败不打断已有列表，只有首次加载失败才展示错误态
     if (!silent) loadError.value = true
   } finally {
-    if (!silent) loading.value = false
+    if (!silent) {
+      foregroundPending -= 1
+      if (foregroundPending === 0) loading.value = false
+    }
   }
 }
 
@@ -331,6 +388,33 @@ function setFilter(value) {
   statusFilter.value = value
   pageNum.value = 1
   loadList()
+}
+
+/** 关键词输入防抖：停止输入 350ms 后自动查询 */
+function onKeywordInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(applySearch, 350)
+}
+
+/** 立即按当前关键词查询：重置到第一页并等待在途输入防抖结束 */
+function applySearch() {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+  pageNum.value = 1
+  loadList()
+}
+
+/** 清空关键词并恢复完整列表 */
+function clearSearch() {
+  keyword.value = ''
+  applySearch()
+}
+
+/** 跳转文章内容详情页 */
+function openDetail(doc) {
+  router.push(`/knowledge/${doc.id}`)
 }
 
 /** 翻页 */
@@ -411,6 +495,7 @@ async function submit() {
       visibility: visibility.value
     })
     ElMessage.success('已提交入库，完成后状态会变为「可检索」')
+    keyword.value = ''
     pageNum.value = 1
     resetForm()
     formOpen.value = false
@@ -688,6 +773,7 @@ function formatTime(t) {
 /* ---- 工具栏 ---- */
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--hd-space-2);
@@ -695,6 +781,55 @@ function formatTime(t) {
   padding-bottom: var(--hd-space-1);
   border-bottom: var(--hd-hairline);
 }
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--hd-space-2);
+  margin-left: auto;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--hd-neutral-200);
+  border-radius: var(--hd-radius-base);
+  background: var(--hd-paper);
+  transition: border-color var(--hd-duration-fast);
+}
+.search:focus-within { border-color: var(--hd-primary-400); }
+.search-input {
+  width: 190px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--hd-ink);
+  font-family: inherit;
+  font-size: var(--hd-text-caption);
+  outline: none;
+}
+.search-input::placeholder { color: var(--hd-neutral-400); }
+.search-clear {
+  padding: 2px 4px;
+  border: none;
+  background: none;
+  color: var(--hd-neutral-500);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.search-clear:hover { color: var(--hd-ink); }
+.search-btn {
+  padding: 6px 2px;
+  border: none;
+  background: none;
+  color: var(--hd-primary-700);
+  font-family: inherit;
+  font-size: var(--hd-text-caption);
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.search-btn:hover { color: var(--hd-primary-900); }
 .filters {
   display: flex;
   flex-wrap: wrap;
@@ -734,9 +869,15 @@ function formatTime(t) {
   align-items: start;
   padding: var(--hd-space-2) 0;
   border-bottom: var(--hd-hairline);
+  cursor: pointer;
   transition: background-color var(--hd-duration-fast) ease-out;
 }
 .doc:hover { background-color: rgba(221, 213, 198, 0.18); }
+.doc:hover .doc-title { color: var(--hd-primary-700); }
+.doc:focus-visible {
+  outline: 1px solid var(--hd-primary-400);
+  outline-offset: 2px;
+}
 .doc-no {
   padding-top: 4px;
   color: var(--hd-neutral-400);
@@ -749,6 +890,7 @@ function formatTime(t) {
   line-height: var(--hd-text-h3-line);
   color: var(--hd-ink);
   word-break: break-all;
+  transition: color var(--hd-duration-fast);
 }
 .doc-meta {
   display: flex;
@@ -921,5 +1063,8 @@ function formatTime(t) {
     min-width: 0;
   }
   .ellipsis { max-width: 140px; }
+  .toolbar-right { width: 100%; justify-content: space-between; }
+  .search { flex: 1; }
+  .search-input { width: 100%; min-width: 0; }
 }
 </style>

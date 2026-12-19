@@ -8,6 +8,7 @@ import org.springframework.web.multipart.MultipartFile;
 import com.housedesign.Service.KbDocumentService;
 import com.housedesign.Utils.Result;
 import com.housedesign.common.BusinessException;
+import com.housedesign.dto.response.KbDocumentContentResponse;
 import com.housedesign.dto.response.KbDocumentCreateResponse;
 import com.housedesign.dto.response.KbDocumentResponse;
 import com.housedesign.dto.response.PageResult;
@@ -75,6 +76,18 @@ public class KbDocumentController {
     }
 
     /**
+     * 查询指定知识库文档的完整正文内容。
+     *
+     * @param id 文档 ID
+     * @return 文档元数据与正文内容
+     */
+    @GetMapping("/{id}/content")
+    public Result<KbDocumentContentResponse> getKbContent(@PathVariable("id") Long id) {
+        log.info("查看知识库文档内容 id={}", id);
+        return Result.success(kbDocumentService.getKbDocumentContent(id));
+    }
+
+    /**
      * 重建指定文档索引：版本号加一后重新解析、切块和向量化，也可用于重试失败文档。
      *
      * @param id 文档 ID
@@ -105,13 +118,15 @@ public class KbDocumentController {
      * @param pageNum 页码，小于 1 时修正为 1
      * @param pageSize 每页条数，最大 50，小于 1 时修正为 20
      * @param status 文档处理状态筛选条件，可为空
+     * @param keyword 可选搜索关键词，匹配标题、文件名或正文，最长 100 字符
      * @return 分页文档列表
      */
     @GetMapping()
     public Result<PageResult<KbDocumentResponse>> getKbList(
             @RequestParam(required = false, defaultValue = "1", name = "pageNum") int pageNum,
             @RequestParam(required = false, defaultValue = "20", name = "pageSize") int pageSize,
-            @RequestParam(required = false, name = "status") String status) {
+            @RequestParam(required = false, name = "status") String status,
+            @RequestParam(required = false, name = "keyword") @Size(max = 100, message = "搜索关键词最长 100 字符") String keyword) {
         if (pageNum < 1) {
             log.warn("页码不能小于1");
             pageNum = 1;
@@ -124,7 +139,7 @@ public class KbDocumentController {
             log.warn("每页条数不能小于1");
             pageSize = 20;
         }
-        return Result.success(kbDocumentService.getKbList(pageNum, pageSize, status));
+        return Result.success(kbDocumentService.getKbList(pageNum, pageSize, status, keyword));
     }
 
 }

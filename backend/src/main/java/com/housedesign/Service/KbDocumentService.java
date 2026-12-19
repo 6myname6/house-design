@@ -2,6 +2,7 @@ package com.housedesign.Service;
 
 import org.springframework.web.multipart.MultipartFile;
 
+import com.housedesign.dto.response.KbDocumentContentResponse;
 import com.housedesign.dto.response.KbDocumentCreateResponse;
 import com.housedesign.dto.response.KbDocumentResponse;
 import com.housedesign.dto.response.PageResult;
@@ -39,16 +40,29 @@ public interface KbDocumentService {
     KbDocumentResponse getKbDetail(Long id);
 
     /**
+     * 查询知识库文档完整内容详情。
+     *
+     * <p>可见性规则与文档详情一致：公开文档可由登录用户查看，私有文档仅上传者本人可见，
+     * 无权访问时按不存在处理。TEXT 来源返回原始录入正文，文件来源由当前版本有效分块拼接。</p>
+     *
+     * @param id 文档 ID
+     * @return 文档元数据与完整正文
+     */
+    KbDocumentContentResponse getKbDocumentContent(Long id);
+
+    /**
      * 分页查询当前用户可见的知识库文档。
      *
-     * <p>结果包含公开文档和当前用户自己上传的私有文档，可按处理状态过滤，按文档 ID 倒序排列。</p>
+     * <p>结果包含公开文档和当前用户自己上传的私有文档，可按处理状态过滤，
+     * 也可按关键词匹配标题、文件名或正文内容，按文档 ID 倒序排列。</p>
      *
      * @param pageNum 页码，从 1 开始
      * @param pageSize 每页条数
      * @param status 可选的处理状态过滤值，空白表示不过滤
+     * @param keyword 可选的关键词，空白表示不过滤；最长 100 字符
      * @return 文档分页数据及总记录数
      */
-    PageResult<KbDocumentResponse> getKbList(int pageNum, int pageSize, String status);
+    PageResult<KbDocumentResponse> getKbList(int pageNum, int pageSize, String status, String keyword);
 
     /**
      * 重建文档索引。

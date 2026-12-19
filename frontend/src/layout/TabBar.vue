@@ -91,6 +91,7 @@ function isActive(path) {
   // 二级页（详情等）保持所属导航高亮
   if (path === '/projects' && route.path.startsWith('/projects')) return true
   if (path === '/community' && route.path.startsWith('/community')) return true
+  if (path === '/knowledge' && route.path.startsWith('/knowledge')) return true
   if (path === '/messages' && route.path.startsWith('/messages')) return true
   return route.path === path
 }
