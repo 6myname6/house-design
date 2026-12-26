@@ -16,11 +16,14 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.housedesign.Service.FeedService;
 import com.housedesign.Service.LikeCounterService;
 import com.housedesign.Service.NotificationService;
+import com.housedesign.Service.PostCacheService;
 import com.housedesign.Service.PostService;
 import com.housedesign.Utils.UserContext;
 import com.housedesign.common.BusinessException;
 import com.housedesign.common.FeedConstants;
+import com.housedesign.common.PostCacheConstants;
 import com.housedesign.config.FeedProperties;
+import com.housedesign.dto.cache.PostBaseCache;
 import com.housedesign.dto.request.CommentRequest;
 import com.housedesign.dto.request.PostRequest;
 import com.housedesign.dto.response.CommentResponse;
@@ -81,6 +84,8 @@ public class PostServiceImpl implements PostService {
     private final LikeCounterService likeCounterService;
     /** 站内通知服务：评论/回复成功时写入互动消息（内部 best-effort，不影响主流程）。 */
     private final NotificationService notificationService;
+    /** 帖子缓存服务：详情读走多级缓存，写路径提交后失效缓存并广播（C-14）。 */
+    private final PostCacheService postCacheService;
 
     /**
      * 将帖子实体转换为响应体。
@@ -191,6 +196,8 @@ public class PostServiceImpl implements PostService {
 
         // 插入数据库
         postMapper.insert(post);
+        // 新帖 ID 写入布隆过滤器防穿透（内部 fail-open，失败不影响发帖）
+        postCacheService.addToBloom(post.getId());
         if (deliveryMode == FeedConstants.DELIVERY_MODE_PUSH) {
             // 与帖子同事务登记扇出任务，避免「帖子成功、消息未发」导致收件箱永久缺失
             FeedOutbox outbox = new FeedOutbox();
@@ -302,9 +309,10 @@ public class PostServiceImpl implements PostService {
     }
 
     /**
-     * 按 ID 查询单条帖子详情，并回填当前用户点赞状态。
+     * 按 ID 查询单条帖子详情，基础数据走多级缓存并回填当前用户点赞状态。
      *
-     * <p>点赞数直接取帖子冗余计数，不再实时统计；作者信息单次主键查询补全。</p>
+     * <p>作者昵称/头像、正文、图片、发布时间、评论数优先读缓存（本地热点 → Redis → 回源），
+     * 缓存不存在帖子时返回 404；点赞数与点赞状态仍由 C-13 实时链路提供，不随详情缓存滞后。</p>
      *
      * @param id 帖子 ID
      * @return 帖子详情响应
@@ -314,18 +322,35 @@ public class PostServiceImpl implements PostService {
     public PostResponse getPostDetail(Long id) {
         Long userId = UserContext.getUserId();
         log.info("查询帖子详情：postId={}, userId={}", id, userId);
-        // 1.校验帖子是否存在
-        Post post = postMapper.selectById(id);
-        if (post == null) {
+        // 0.非法 ID 直接按帖子不存在处理，不走缓存链路（防穿透入口，避免 null/非正数进 Redis 拼键）
+        if (id == null || id <= 0) {
+            log.warn("查询帖子详情失败-ID非法：postId={}, userId={}", id, userId);
+            throw new BusinessException(404, "抱歉，帖子不存在了~");
+        }
+        // 1.基础展示数据走多级缓存，null 统一按帖子不存在处理（文案与改造前一致）
+        PostBaseCache base = postCacheService.getBasePost(id);
+        if (base == null) {
             log.warn("查询帖子详情失败-帖子不存在：postId={}, userId={}", id, userId);
             throw new BusinessException(404, "抱歉，帖子不存在了~");
         }
-        // 2.补作者信息 + 实时点赞数与当前用户点赞态（Redis 优先，缺失回源数据库）
+        // 2.实时点赞数与当前用户点赞态（Redis 优先，缺失回源数据库），不入共享缓存避免跨用户串状态
         List<Long> postIds = List.of(id);
-        int likeCount = likeCounterService.getLikeCounts(postIds)
-                .getOrDefault(id, post.getLikeCount() == null ? 0 : post.getLikeCount());
+        int likeCount = likeCounterService.getLikeCounts(postIds).getOrDefault(id, 0);
         boolean likedByMe = likeCounterService.getLikedPostIds(userId, postIds).contains(id);
-        return toResponse(post, userMapper.selectById(post.getUserId()), likeCount, likedByMe);
+        // 3.用缓存字段装配响应；评论固定空数组，评论列表由独立接口提供
+        PostResponse response = new PostResponse();
+        response.setId(base.getId());
+        response.setUserId(base.getUserId());
+        response.setAuthorName(base.getAuthorName());
+        response.setAuthorAvatar(base.getAuthorAvatar());
+        response.setContent(base.getContent());
+        response.setImages(base.getImages());
+        response.setLikeCount(likeCount);
+        response.setCommentCount(base.getCommentCount());
+        response.setLikedByMe(likedByMe);
+        response.setCreatedAt(base.getCreatedAt());
+        response.setComments(List.of());
+        return response;
     }
 
     /**
@@ -390,6 +415,8 @@ public class PostServiceImpl implements PostService {
                 .eq(PostLike::getPostId, id));
         // 最后删帖子本体
         postMapper.deleteById(id);
+        // 事务提交后失效详情缓存并广播（方法带 @Transactional，此处注册 afterCommit 回调）
+        postCacheService.evictAfterCommit(id, PostCacheConstants.REASON_DELETE_POST);
         log.info("删除帖子成功：postId={}, userId={}", id, userId);
     }
 
@@ -478,6 +505,8 @@ public class PostServiceImpl implements PostService {
         postMapper.update(null, new LambdaUpdateWrapper<Post>()
                 .eq(Post::getId, parent.getPostId())
                 .setSql("comment_count = comment_count + 1"));
+        // 评论数变化，提交后失效所属帖子的详情缓存（无事务时立即执行）
+        postCacheService.evictAfterCommit(parent.getPostId(), PostCacheConstants.REASON_COMMENT_REPLIED);
         log.info("回复评论成功：replyId={}, commentId={}, userId={}", reply.getId(), commentId, userId);
         // 评论被回复互动消息：通知被回复评论的作者（本人回复自己不通知）
         notificationService.notifyCommentReplied(
@@ -527,6 +556,8 @@ public class PostServiceImpl implements PostService {
         postMapper.update(null, new LambdaUpdateWrapper<Post>()
                 .eq(Post::getId, postComment.getPostId())
                 .setSql("comment_count = comment_count + 1"));
+        // 评论数变化，提交后失效详情缓存（无事务时立即执行）
+        postCacheService.evictAfterCommit(postId, PostCacheConstants.REASON_COMMENT_ADDED);
         log.info("评论帖子成功：commentId={}, postId={}, userId={}", postComment.getId(), postId, userId);
         // 帖子被评论互动消息：通知帖子作者（本人评论自己的帖子不通知）
         notificationService.notifyPostCommented(postId, userId, postComment.getId(), commentRequest.getContent());
@@ -572,6 +603,8 @@ public class PostServiceImpl implements PostService {
         postMapper.update(null, new LambdaUpdateWrapper<Post>()
                 .eq(Post::getId, postComment.getPostId())
                 .setSql("comment_count =GREATEST( comment_count - " + deleteCount + ",0)"));
+        // 评论数变化，事务提交后失效所属帖子的详情缓存
+        postCacheService.evictAfterCommit(postComment.getPostId(), PostCacheConstants.REASON_COMMENT_DELETED);
         log.info("删除评论成功：commentId={}, postId={}, userId={}", commentId, postComment.getPostId(), userId);
     }
 

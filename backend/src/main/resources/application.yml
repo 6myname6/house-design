@@ -190,6 +190,41 @@ app:
     # 对账热帖扫描窗口（小时）
     reconcile-hot-window-hours: ${FEED_RECONCILE_HOT_WINDOW_HOURS:24}
 
+  # 热点帖子缓存与缓存三防（C-14）
+  post-cache:
+    # 帖子详情缓存 post:detail:{postId} 基础 TTL（秒）
+    detail-ttl-seconds: ${POST_CACHE_DETAIL_TTL_SECONDS:1800}
+    # 详情缓存 TTL 随机抖动上限（秒，防同秒集中失效）
+    ttl-jitter-seconds: ${POST_CACHE_TTL_JITTER_SECONDS:300}
+    # 防穿透空值缓存 post:null:{postId} 基础 TTL（秒）
+    null-ttl-seconds: ${POST_CACHE_NULL_TTL_SECONDS:60}
+    # 空值缓存 TTL 随机抖动上限（秒）
+    null-jitter-seconds: ${POST_CACHE_NULL_JITTER_SECONDS:10}
+    # 热点判定 Top N / 本地热点缓存容量上限
+    hot-top-n: ${POST_CACHE_HOT_TOP_N:100}
+    hot-local-max-size: ${POST_CACHE_HOT_LOCAL_MAX_SIZE:500}
+    # 本地热点条目物理保留上限（秒）/ 逻辑过期时间（秒）
+    hot-local-physical-ttl-seconds: ${POST_CACHE_HOT_LOCAL_PHYSICAL_TTL_SECONDS:300}
+    hot-logical-ttl-seconds: ${POST_CACHE_HOT_LOGICAL_TTL_SECONDS:600}
+    # 热度上报与热点预热周期（毫秒）/ 启动后首次预热延迟（毫秒）
+    hot-refresh-interval-ms: ${POST_CACHE_HOT_REFRESH_INTERVAL_MS:30000}
+    hot-refresh-initial-delay-ms: ${POST_CACHE_HOT_REFRESH_INITIAL_DELAY_MS:10000}
+    # 本机热度计数批量上报周期（毫秒）/ post:hot:rank 保留成员上限 / 周期衰减系数
+    rank-flush-interval-ms: ${POST_CACHE_RANK_FLUSH_INTERVAL_MS:10000}
+    rank-max-size: ${POST_CACHE_RANK_MAX_SIZE:500}
+    rank-decay-factor: ${POST_CACHE_RANK_DECAY_FACTOR:0.9}
+    # 缓存重建互斥锁 TTL（毫秒）/ 未获锁时等待重读缓存时间（毫秒）
+    rebuild-lock-ttl-ms: ${POST_CACHE_REBUILD_LOCK_TTL_MS:5000}
+    rebuild-wait-ms: ${POST_CACHE_REBUILD_WAIT_MS:100}
+    # 布隆过滤器位图位数（默认 2^24 位约 2MB）/ 哈希次数
+    bloom-bits: ${POST_CACHE_BLOOM_BITS:16777216}
+    bloom-hash-count: ${POST_CACHE_BLOOM_HASH_COUNT:3}
+    # Redis 不可用或熔断时回源数据库的最大并发数（超出快速返回 503）
+    db-fallback-max-concurrency: ${POST_CACHE_DB_FALLBACK_MAX_CONCURRENCY:50}
+    # Redis 连续失败触发熔断阈值 / 熔断打开窗口（秒）
+    redis-circuit-failure-threshold: ${POST_CACHE_REDIS_CIRCUIT_FAILURE_THRESHOLD:5}
+    redis-circuit-open-seconds: ${POST_CACHE_REDIS_CIRCUIT_OPEN_SECONDS:30}
+
 # RocketMQ（C-13 高并发动态流：扇出普通消息 / 点赞关系顺序消息 / 计数延迟回写）
 rocketmq:
   name-server: ${ROCKETMQ_NAME_SERVER:localhost:9876}

@@ -50,6 +50,16 @@ app:
   feed:
     # 生产显式注入推/拉阈值，缺失沿用 application.yml 默认值 100000；可按容量调整
     fanout-threshold: ${FEED_FANOUT_THRESHOLD:100000}
+  post-cache:
+    # 热点帖子缓存（C-14）：生产按容量注入关键阈值，未列出的配置项沿用 application.yml 默认值并支持 POST_CACHE_* 环境变量覆盖
+    detail-ttl-seconds: ${POST_CACHE_DETAIL_TTL_SECONDS:1800}
+    ttl-jitter-seconds: ${POST_CACHE_TTL_JITTER_SECONDS:300}
+    null-ttl-seconds: ${POST_CACHE_NULL_TTL_SECONDS:60}
+    hot-top-n: ${POST_CACHE_HOT_TOP_N:100}
+    hot-local-max-size: ${POST_CACHE_HOT_LOCAL_MAX_SIZE:500}
+    db-fallback-max-concurrency: ${POST_CACHE_DB_FALLBACK_MAX_CONCURRENCY:50}
+    redis-circuit-failure-threshold: ${POST_CACHE_REDIS_CIRCUIT_FAILURE_THRESHOLD:5}
+    redis-circuit-open-seconds: ${POST_CACHE_REDIS_CIRCUIT_OPEN_SECONDS:30}
 
 # RocketMQ（C-13）：生产必须显式注入 NameServer 地址，缺失启动失败
 rocketmq:

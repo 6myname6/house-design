@@ -1,5 +1,8 @@
 package com.housedesign.mapper;
 
+import java.util.List;
+
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -19,4 +22,16 @@ public interface PostMapper extends BaseMapper<Post> {
      */
     @Select("SELECT COALESCE(MAX(id), 0) FROM t_post")
     long selectMaxPostId();
+
+    /**
+     * 按主键游标分批查询帖子 ID（供布隆过滤器启动重建收集存量 ID）。
+     *
+     * <p>比 OFFSET 分页稳定：扫描期间有新帖插入也不会导致漏读或重复。</p>
+     *
+     * @param lastId 上一批最后一个帖子 ID（游标，首批传 0）
+     * @param limit  单批最大条数
+     * @return 大于游标的帖子 ID 列表，按主键升序
+     */
+    @Select("SELECT id FROM t_post WHERE id > #{lastId} ORDER BY id ASC LIMIT #{limit}")
+    List<Long> selectIdsAfter(@Param("lastId") Long lastId, @Param("limit") int limit);
 }

@@ -387,6 +387,21 @@
 - **能不能控**：推/拉阈值配置化 + 发帖时刻固化（不回溯）；消费端分页大小可调；降级开关（Redis 不可用回退 DB、MQ 发送失败同步落库、对账周期可配）；收件箱生命周期（裁剪、删帖读时过滤、取关移除该作者帖子）
 - **能不能扛**：推拉阈值按粉丝量与写放大权衡（默认 10 万，可按环境调整）；延迟消息按 postId 防抖聚合回写；读路径收件箱 + 拉取作者多路归并；对账只扫近期热帖窗口；Redis Cluster / RocketMQ 多副本 / DB 索引为后续扩展项
 
+## 热点帖子缓存与缓存三防（C-14，2026-12-23 立项，🚧 Phase 3–4 完成，Phase 5–7 待实现）
+
+> 场景：社区帖子详情读接口每次直查 `t_post` + 单查 `t_user`；需要针对热点帖子做缓存，并防缓存穿透、击穿、雪崩。
+> 方案：本地热点缓存（Top N 有界、逻辑过期并异步刷新）→ Redis `post:detail:{postId}`（TTL 1800s + 0–300s 抖动）→ MySQL；缓存值仅含准静态基础字段与 `commentCount`，`likeCount`/`likedByMe` 保持既有实时链路。防穿透 = 非法 ID 拦截 + Redis Bitmap 布隆 `post:bloom` + 空值缓存 `post:null:{postId}`；防击穿 = 热度聚合上报 `post:hot:rank` + 本地热点缓存逻辑过期 + 实例内单飞 + 跨实例互斥锁 `post:rebuild:lock:{postId}` + 定时/冷启动预热；防雪崩 = TTL 抖动 + Redis 熔断 + DB 回源并发上限（超限 503）+ 广播失效兜底；写后一致 = 删帖/评论/回复/删评论事务提交后删详情与空值键并广播 `post-cache-evict-topic`，发帖写布隆。
+> 规格与任务：`specs/004-post-cache-hotspot/`（spec.md / plan.md / research.md / data-model.md / contracts/post-cache-api.md / quickstart.md / tasks.md）；接口说明见接口文档 §5.3，Redis 键见数据库设计「Redis 键设计」，环境变量见部署文档 §2。
+> 写码方式：后端 Java/配置由用户手写（助手给思路与 10 行以内片段并审查）；docs、测试脚本与规格文档由助手直接实现。
+
+- [x] **Phase 1 文档先行（2026-12-23 完成）**：需求文档新增 C-14/N-11 与 §6.6 闭环；接口文档 §5.3 补充缓存说明、ID ≤ 0 → 404 与过载 503 样例（响应结构不变）；数据库设计「Redis 键设计」新增 5 个键（`post:detail:{postId}` / `post:null:{postId}` / `post:rebuild:lock:{postId}` / `post:bloom` / `post:hot:rank`）与广播主题 `post-cache-evict-topic` 说明；部署文档登记 `POST_CACHE_*` 环境变量
+- [x] **Phase 2 Foundational（2026-12-23 完成）**：`application.yml` / `application-prod.yml` 增加 `app.post-cache.*` 与 `PostCacheProperties`（启动校验 + 预热周期告警）；`PostCacheConstants`；`PostBaseCache` / `PostCacheEvictMessage`；`PostBloomFilter`（Redis Bitmap + Hutool MurmurHash，重建未就绪/异常 fail-open）；`PostCacheCircuitBreaker`（CLOSED/OPEN/HALF_OPEN）；`post_rebuild_unlock.lua`；`PostCacheService` 接口；`mvn test` 通过（43 用例）
+- [x] **Phase 3（US1 缓存加速 + 写后失效一致，2026-12-25 完成）**：`PostCacheServiceImpl` 读写骨架与 `PostServiceImpl.getPostDetail` 接入；删帖/评论/回复/删评论提交后失效与广播；`PostCacheEvictConsumer` 广播消费；序列化单测（`mvn clean test` 52 用例通过）
+- [x] **Phase 4（US2 防穿透，2026-12-25 完成）**：非法 ID 直接 404；布隆拦截 + 空值缓存；`PostBloomInitJob` 启动重建；布隆单测（`mvn clean test` 52 用例通过）
+- [ ] **Phase 5（US3 防击穿 + 热点识别）**：实例内单飞 + 跨实例互斥锁重建；本地热点缓存逻辑过期异步刷新；热度聚合与 `PostHotRefreshJob` 预热/衰减/裁剪/统计；单飞与本地缓存单测
+- [ ] **Phase 6（US4 防雪崩 + 降级）**：熔断与 DB 回源信号量降级 503；TTL 抖动与预热周期校验；熔断单测；Compose 环境变量透传核对
+- [ ] **Phase 7（US5 可观测与验证）**：命中层级/降级/熔断日志与周期 `postCacheStats` 统计；`mvn clean test`；按 quickstart 冒烟（命中/失效/穿透/500 并发击穿/热点逻辑过期/TTL 抖动/Redis 停机降级与恢复/冷启动预热）；文档回写收尾
+
 ## 生成链路（§4，已实现 ✅）
 
 - [x] **GenerationServiceImpl**：`POST /api/projects/{projectId}/generate`，校验项目归属 + 有设计图 → 创建 PENDING 任务 → 线程池异步处理
