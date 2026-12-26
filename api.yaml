@@ -1,0 +1,906 @@
+openapi: 3.0.3
+info:
+  title: 筑梦家 HouseDesign API
+  version: 0.2.0
+  description: |
+    筑梦家（HouseDesign）HTTP 接口契约，SOP 共享文件之一，是前后端开发的唯一事实来源。
+
+    ## 契约状态
+    - 版本：v0.2.0（2026-12-26 契约变更并**冻结**；接受过渡条款）。
+    - 已迁移模块：认证管理（docs/接口文档.md §1，11 个接口）、装修小圈·帖子详情（§5.3，1 个接口），逐字段对照 Controller / DTO / Service 核实。
+    - 未迁移模块：风格管理、项目管理、效果生成、装修小圈（除 §5.3 外）、文件管理、AI 设计助手、知识库、社交与私信（共 50 个接口）。
+      迁移完成前，存量未迁移接口暂以 docs/接口文档.md 为基线；新增接口与新变更必须直接写入本文件。
+    - 变更流程：任何冻结后的契约变更须走 AGENTS.md「多 Agent 协同 SOP」契约变更流程，并升版本号；变更历史见 `x-contract-status.changeLog`。
+
+    ## 通用约定
+    - 接口基址：`/api`；编码 UTF-8；JSON 接口 `Content-Type: application/json`。
+    - 鉴权：除登录、注册、发送验证码、验证码登录四个接口外，其余接口需请求头 `Authorization: Bearer <token>`，token 有效期 7 天。
+    - 统一响应结构：`{ code, message, data }`，`code=200` 表示成功，`message` 成功时为 `success`。
+    - 业务成功与业务失败的 **HTTP 状态码都是 200**，以响应体 `code` 为准；**只有鉴权失败返回 HTTP 401**。
+    - 业务错误码：400 参数 / 业务错误，401 未登录或凭证无效，404 资源不存在或不属于当前用户，409 操作冲突，429 触发频率限制，500 服务器内部错误，503 依赖服务暂不可用。
+    - 失败响应统一为 `{ "code": 错误码, "message": "可直接展示给用户的原因", "data": null }`。
+    - 每个接口的业务失败分支以 `x-business-errors` 列出（HTTP 200 + body.code 非 200）；鉴权失败统一见 `components.responses.Unauthorized`。
+    - 分页参数：`pageNum`（从 1 开始，默认 1）、`pageSize`（默认 20，最大 50，越界自动收敛）；分页响应 `{ total, records }`。
+    - 时间字段：字符串，格式 `yyyy-MM-dd'T'HH:mm:ss`，如 `"2026-10-14T10:00:00"`。
+    - 图片一律传已通过上传接口获得的本系统 URL（腾讯云 COS 公网绝对 URL）。
+    - 契约字段与后端 DTO / Controller 逐字一致；字段、路径、错误码变更必须走契约变更流程（见 AGENTS.md「多 Agent 协同 SOP」）。
+servers:
+  - url: http://localhost:8080
+    description: 本地开发（前端 Vite :5173 将 /api 代理到此）
+  - url: http://101.201.226.45
+    description: 线上环境（nginx 同源入口）
+security:
+  - bearerAuth: []
+tags:
+  - name: 认证管理
+    description: 注册、登录、退出、当前用户信息、修改密码、邮箱绑定 / 换绑（docs/接口文档.md §1）
+  - name: 装修小圈
+    description: 社区帖子与评论（docs/接口文档.md §5）；当前仅帖子详情 §5.3 已迁移，其余接口待迁移
+x-contract-status:
+  version: 0.2.0
+  frozen: true
+  frozenAt: '2026-12-26'
+  approvedBy: 人工
+  approvalNote: PRD v1.0 已锁定；接受过渡条款（未迁移接口暂以 docs/接口文档.md 为基线，新增/变更必须写入本文件）
+  updatedAt: '2026-12-26'
+  migratedModules:
+    - name: 认证管理
+      source: docs/接口文档.md §1
+      endpoints: 11
+      verifiedAgainst:
+        - backend/src/main/java/com/housedesign/controller/LoginController.java
+        - backend/src/main/java/com/housedesign/controller/PersonalController.java
+    - name: 装修小圈·帖子详情
+      source: docs/接口文档.md §5.3
+      endpoints: 1
+      verifiedAgainst:
+        - backend/src/main/java/com/housedesign/controller/PostController.java
+        - backend/src/main/java/com/housedesign/Service/impl/PostServiceImpl.java
+        - backend/src/main/java/com/housedesign/dto/response/PostResponse.java
+  pendingModules:
+    - 风格管理（§2）
+    - 项目管理（§3）
+    - 效果生成（§4）
+    - 装修小圈（§5，除 §5.3 帖子详情外）
+    - 文件管理（§6）
+    - AI 设计助手（§7）
+    - 知识库（§8）
+    - 社交与私信（§9）
+  changeLog:
+    - version: 0.1.0
+      date: '2026-12-25'
+      type: 初始化并冻结
+      reason: SOP 落地，迁移认证管理模块作为契约基线
+      impact: 新增 11 个接口契约（docs/接口文档.md §1）
+      compatibility: 与既有实现逐字段一致，无破坏性变更
+      approvedBy: 人工
+    - version: 0.2.0
+      date: '2026-12-26'
+      type: 契约变更（补齐存量接口契约）
+      reason: C-14 为 GET /api/posts/{id} 新增 503 降级错误分支与缓存行为说明，按过渡条款「新变更必须写入 api.yaml」将该接口从 docs/接口文档.md §5.3 迁移进契约（QA 发现 F-1 / TB-0010）
+      impact: 新增 1 个 path（GET /api/posts/{id}）及 PostResponse / ResultPost schema；请求参数与成功响应结构不变，仅补充 404 / 503 业务错误分支
+      compatibility: 向后兼容（仅补齐已上线接口契约，无字段、路径、状态码行为变化）
+      approvedBy: 人工（2026-12-26 指示修正文档相关问题）
+paths:
+  /api/auth/register:
+    post:
+      tags: [认证管理]
+      operationId: register
+      summary: 注册
+      description: |
+        新用户注册（用户名 + 邮箱 + 邮件验证码 + 密码），联系标识为邮箱（须先调 `POST /api/auth/email/code` 且 `scene=register`）。
+        成功返回新用户 ID，之后需调用 `POST /api/auth/login` 换取令牌。5 秒内禁止重复提交（`@NoRepeatSubmit`）。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              username: zhangsan
+              email: zhangsan@example.com
+              code: '483920'
+              password: '12345678'
+      responses:
+        '200':
+          description: 注册成功，data 为新用户 ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultLong'
+              example:
+                code: 200
+                message: success
+                data: 52
+      x-business-errors:
+        - code: 400
+          message: 验证码错误或已过期
+        - code: 400
+          message: 抱歉，这个用户名被别人使用了，换一个试试吧~
+        - code: 400
+          message: 该邮箱已注册，请直接登录
+        - code: 400
+          message: 参数校验提示（用户名长度3-32 / 密码长度8-32 / 邮箱格式错误 / 邮箱长度不能超过128 等）
+        - code: 409
+          message: 操作太频繁，请稍后再试
+  /api/auth/login:
+    post:
+      tags: [认证管理]
+      operationId: login
+      summary: 账号登录
+      description: 用户名 + 密码登录，成功返回 JWT 令牌（有效期 7 天）。失败计入登录限流：账号维度连续失败 5 次锁定 10 分钟，IP 维度失败 20 次锁定 10 分钟。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              username: zhangsan
+              password: '12345678'
+      responses:
+        '200':
+          description: 登录成功，data 为 JWT 令牌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultString'
+              example:
+                code: 200
+                message: success
+                data: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI1MiJ9.签名部分略
+      x-business-errors:
+        - code: 400
+          message: 用户名或密码错误
+        - code: 400
+          message: 用户名不能为空 / 密码不能为空
+        - code: 429
+          message: 登录失败次数达上限,请{剩余分钟数}分钟后重试
+  /api/auth/me:
+    get:
+      tags: [认证管理]
+      operationId: getCurrentUser
+      summary: 获取当前用户信息
+      description: 查询当前登录用户的个人信息，邮箱仅返回掩码形式。
+      responses:
+        '200':
+          description: 当前用户信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultPersonalData'
+              example:
+                code: 200
+                message: success
+                data:
+                  id: 52
+                  username: zhangsan
+                  nickname: 张三
+                  avatar: null
+                  maskedEmail: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [认证管理]
+      operationId: updateCurrentUser
+      summary: 更新个人信息
+      description: 更新当前用户的昵称 / 头像；字段为 null 表示不修改，不能同时为空。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRequest'
+            example:
+              nickname: 张三
+              avatar: https://housedesign-1510952277.cos.ap-guangzhou.myqcloud.com/uploads/a3f9.png
+      responses:
+        '200':
+          description: 更新后的用户信息（字段同获取当前用户信息）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultPersonalData'
+              example:
+                code: 200
+                message: success
+                data:
+                  id: 52
+                  username: zhangsan
+                  nickname: 张三
+                  avatar: https://housedesign-1510952277.cos.ap-guangzhou.myqcloud.com/uploads/a3f9.png
+                  maskedEmail: 3***@qq.com
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      x-business-errors:
+        - code: 400
+          message: 更改不能为空
+        - code: 400
+          message: 昵称最长64个字符 / 头像地址过长 / 头像地址不合法
+  /api/auth/logout:
+    post:
+      tags: [认证管理]
+      operationId: logout
+      summary: 退出登录
+      description: 退出登录：当前 token 立即加入 Redis 黑名单并清除该账号的在线令牌，后续请求返回 401。
+      responses:
+        '200':
+          description: 退出成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultString'
+              example:
+                code: 200
+                message: success
+                data: 成功退出
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/auth/email/code:
+    post:
+      tags: [认证管理]
+      operationId: sendEmailCode
+      summary: 发送邮箱验证码
+      description: |
+        发送登录 / 注册邮箱验证码（QQ 邮箱 SMTP 真实发信，HTML 邮件）；验证码只通过邮件送达，不随接口返回，有效期 5 分钟。
+        频控：60 秒发送间隔、同邮箱 10 封/24h、同 IP 20 封/24h；发码前按 scene 预检邮箱注册状态，不符直接 400 且不发信、不占频控。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailCodeRequest'
+            example:
+              email: zhangsan@example.com
+              scene: register
+      responses:
+        '200':
+          description: 发送成功（data 固定为 null）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultVoid'
+              example:
+                code: 200
+                message: success
+                data: null
+      x-business-errors:
+        - code: 400
+          message: 该邮箱已注册，请直接登录（scene=register 且邮箱已注册）
+        - code: 400
+          message: 该邮箱未注册，请先注册（scene=login 且邮箱未注册）
+        - code: 400
+          message: 邮箱格式错误 / 邮箱长度不能超过128 / 非法场景 / 邮箱不能为空 / 场景不能为空
+        - code: 429
+          message: 发送过于频繁，请{剩余秒数}秒后重试
+        - code: 429
+          message: 今日验证码发送次数已达上限，请明天再试
+        - code: 429
+          message: 当前网络今日请求次数过多，请明天再试
+        - code: 503
+          message: 邮件服务未配置，请联系管理员
+        - code: 503
+          message: 验证码邮件发送失败，请稍后重试
+  /api/auth/email/login:
+    post:
+      tags: [认证管理]
+      operationId: loginByEmail
+      summary: 邮箱验证码登录
+      description: 邮箱 + 邮件验证码登录，成功返回 JWT 令牌；验证码一次性失效；邮箱必须已注册，本接口不负责建档。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailLoginRequest'
+            example:
+              email: zhangsan@example.com
+              code: '483920'
+      responses:
+        '200':
+          description: 登录成功，data 为 JWT 令牌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultString'
+              example:
+                code: 200
+                message: success
+                data: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI1MiJ9.签名部分略
+      x-business-errors:
+        - code: 400
+          message: 验证码错误或已过期
+        - code: 400
+          message: 该邮箱未注册，请先注册
+        - code: 400
+          message: 邮箱格式错误 / 邮箱长度不能超过128 / 验证码不能为空
+        - code: 429
+          message: 验证码错误次数过多，请重新获取验证码
+  /api/auth/password/code:
+    post:
+      tags: [认证管理]
+      operationId: sendPasswordChangeCode
+      summary: 发送修改密码验证码
+      description: |
+        向**当前登录用户本人绑定**的邮箱发送修改密码验证码；收件地址由后端按 token 中的 userId 查库决定，不接受请求体传入邮箱。
+        验证码 5 分钟有效；60 秒发送间隔；10 次/24h。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordCodeRequest'
+            example:
+              channel: email
+      responses:
+        '200':
+          description: 发送成功（data 固定为 null）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultVoid'
+              example:
+                code: 200
+                message: success
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      x-business-errors:
+        - code: 400
+          message: 非法通道 / 通道不能为空
+        - code: 400
+          message: 当前账号未绑定邮箱，无法使用该方式验证
+        - code: 400
+          message: 用户不存在
+        - code: 429
+          message: 发送过于频繁，请{剩余秒数}秒后重试
+        - code: 429
+          message: 今日验证码发送次数已达上限，请明天再试
+  /api/auth/password/change:
+    post:
+      tags: [认证管理]
+      operationId: changePassword
+      summary: 修改密码
+      description: |
+        凭修改密码验证码设置新密码；验证码一次性失效，连续输错 5 次锁定 300 秒。
+        **成功后当前 token 立即加入黑名单**，前端须清登录态并跳转登录页用新密码重登。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChangeRequest'
+            example:
+              channel: email
+              code: '483920'
+              newPassword: new-pass-123
+      responses:
+        '200':
+          description: 修改成功，data 为提示文案「密码修改成功，请重新登录」
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultString'
+              example:
+                code: 200
+                message: success
+                data: 密码修改成功，请重新登录
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      x-business-errors:
+        - code: 400
+          message: 非法通道 / 通道不能为空
+        - code: 400
+          message: 验证码错误或已过期
+        - code: 400
+          message: 新密码长度8-32 / 新密码不能为空
+        - code: 429
+          message: 验证码错误次数过多，请重新获取验证码
+  /api/auth/bind/email/code:
+    post:
+      tags: [认证管理]
+      operationId: sendEmailBindCode
+      summary: 发送绑定/换绑邮箱验证码
+      description: |
+        向请求体指定的**新邮箱**发送绑定验证码（当前账号绑定 / 换绑通用）；新邮箱必须未被任何账号占用，占用直接 400 且不发信。
+        60 秒发送间隔、10 次/24h、验证码 5 分钟有效。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailBindCodeRequest'
+            example:
+              email: newmail@qq.com
+      responses:
+        '200':
+          description: 发送成功（data 固定为 null）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultVoid'
+              example:
+                code: 200
+                message: success
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      x-business-errors:
+        - code: 400
+          message: 邮箱格式错误 / 邮箱长度不能超过128 / 邮箱不能为空
+        - code: 400
+          message: 该邮箱已被其他账号绑定
+        - code: 429
+          message: 发送过于频繁，请{剩余秒数}秒后重试
+        - code: 429
+          message: 今日验证码发送次数已达上限，请明天再试
+        - code: 503
+          message: 邮件服务未配置，请联系管理员
+        - code: 503
+          message: 验证码邮件发送失败，请稍后重试
+  /api/auth/bind/email:
+    post:
+      tags: [认证管理]
+      operationId: bindEmail
+      summary: 确认绑定/换绑邮箱
+      description: 凭新邮箱验证码完成绑定 / 换绑，更新当前登录用户的 email；验证码一次性失效，连续输错 5 次锁定 300 秒。换绑不影响当前登录态。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailBindRequest'
+            example:
+              email: newmail@qq.com
+              code: '483920'
+      responses:
+        '200':
+          description: 绑定 / 换绑成功，data 为「邮箱绑定成功」或「邮箱更换成功」
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultString'
+              example:
+                code: 200
+                message: success
+                data: 邮箱更换成功
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      x-business-errors:
+        - code: 400
+          message: 邮箱格式错误 / 邮箱长度不能超过128 / 邮箱不能为空
+        - code: 400
+          message: 验证码错误或已过期
+        - code: 400
+          message: 该邮箱已被其他账号绑定
+        - code: 429
+          message: 验证码错误次数过多，请重新获取验证码
+  /api/posts/{id}:
+    get:
+      tags: [装修小圈]
+      operationId: getPostDetail
+      summary: 帖子详情
+      description: |
+        查询单条帖子详情，含作者、正文、图片、点赞数、评论数及当前用户点赞状态；评论列表另行调用 `GET /api/posts/{postId}/comments`。
+
+        **缓存行为（C-14）**：基础展示数据优先读多级缓存（本地热点缓存 → Redis `post:detail:{postId}` → 数据库回源），三者在字段、类型与 `createdAt` 时间格式上保持一致；
+        `likeCount` 仍走 C-13 实时点赞链路，`likedByMe` 始终按当前登录用户实时计算，二者均不入共享缓存；`comments` 恒为空数组。
+        ID ≤ 0 直接按帖子不存在返回 404；删帖 / 发评论 / 回复 / 删评论在事务提交后使该帖缓存失效，下一次读取回填最新 `commentCount`。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 帖子 ID；`<= 0` 按帖子不存在返回 404
+          schema:
+            type: integer
+            format: int64
+          example: 42
+      responses:
+        '200':
+          description: 帖子详情（data 为 PostResponse）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultPost'
+              example:
+                code: 200
+                message: success
+                data:
+                  id: 42
+                  userId: 52
+                  authorName: 张三
+                  authorAvatar: null
+                  content: 北欧原木风客厅效果图，采光比想象中好很多。
+                  images:
+                    - https://housedesign-1510952277.cos.ap-guangzhou.myqcloud.com/uploads/a3f9.png
+                  likeCount: 12
+                  commentCount: 5
+                  likedByMe: true
+                  createdAt: '2026-10-14T11:00:00'
+                  comments: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      x-business-errors:
+        - code: 404
+          message: 抱歉，帖子不存在了~（帖子不存在 / 已删除 / ID ≤ 0 / 被防穿透拦截）
+        - code: 503
+          message: 系统繁忙，请稍后再试（高并发回源过载：Redis 不可用或熔断且回源并发达上限，C-14）
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: '登录接口返回的 JWT，请求头 `Authorization: Bearer <token>`，有效期 7 天。'
+  responses:
+    Unauthorized:
+      description: |
+        未登录或凭证无效，返回 HTTP 401，响应体 code=401。
+        可能原因：未携带 Authorization、token 非法或过期、已登出被拉黑、账号在其他设备登录（单端互踢 A-12）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResult'
+          examples:
+            missing:
+              summary: 未携带 Authorization 或格式非 Bearer
+              value:
+                code: 401
+                message: 未登录
+                data: null
+            expired:
+              summary: token 非法或过期
+              value:
+                code: 401
+                message: 登录已过期，请重新登录
+                data: null
+            blacklisted:
+              summary: token 已登出 / 改密后被拉黑
+              value:
+                code: 401
+                message: token非法！
+                data: null
+            kicked:
+              summary: 账号在其他设备登录
+              value:
+                code: 401
+                message: 账号已在其他地方登录，请重新登录
+                data: null
+  schemas:
+    ErrorResult:
+      type: object
+      description: 失败响应体（HTTP 401 时为 HTTP 状态码 401 + body.code=401；业务失败时为 HTTP 200 + body.code 非 200）
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          description: 错误码（400 / 401 / 404 / 409 / 429 / 500 / 503）
+          example: 400
+        message:
+          type: string
+          description: 可直接展示给用户的原因
+          example: 用户名或密码错误
+        data:
+          type: object
+          nullable: true
+          description: 失败时固定为 null
+          example: null
+    ResultVoid:
+      type: object
+      description: 无业务数据的统一成功响应（code=200，message=success，data=null）
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          example: 200
+        message:
+          type: string
+          example: success
+        data:
+          type: object
+          nullable: true
+          description: 固定为 null
+          example: null
+    ResultLong:
+      type: object
+      description: 统一响应，data 为整数（当前用于新用户 ID）
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          example: 200
+        message:
+          type: string
+          example: success
+        data:
+          type: integer
+          format: int64
+          description: 新用户 ID
+          example: 52
+    ResultString:
+      type: object
+      description: 统一响应，data 为字符串结果（含义见各接口响应说明）
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          example: 200
+        message:
+          type: string
+          example: success
+        data:
+          type: string
+          description: 字符串结果，含义见各接口响应说明
+          example: 成功退出
+    ResultPersonalData:
+      type: object
+      description: 统一响应，data 为当前用户信息
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          example: 200
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/PersonalData'
+    PersonalData:
+      type: object
+      description: 当前用户个人资料，邮箱仅返回掩码形式
+      required: [id, username]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: 用户 ID
+          example: 52
+        username:
+          type: string
+          description: 登录用户名
+          example: zhangsan
+        nickname:
+          type: string
+          nullable: true
+          description: 昵称，未设置为 null
+          example: 张三
+        avatar:
+          type: string
+          nullable: true
+          description: 头像 URL，未设置为 null
+          example: null
+        maskedEmail:
+          type: string
+          nullable: true
+          description: 掩码邮箱（如 3***@qq.com），未绑定为 null
+          example: 3***@qq.com
+    RegisterRequest:
+      type: object
+      description: 注册请求体：用户名 + 邮箱 + 邮件验证码 + 密码
+      required: [username, email, code, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 32
+          description: 用户名，3–32 字符
+          example: zhangsan
+        email:
+          type: string
+          format: email
+          maxLength: 128
+          pattern: '^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+          description: 邮箱，长度 ≤ 128
+          example: zhangsan@example.com
+        code:
+          type: string
+          description: 邮箱收到的注册验证码
+          example: '483920'
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 32
+          description: 密码，8–32 字符
+          example: '12345678'
+    LoginRequest:
+      type: object
+      description: 账号密码登录请求体
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          description: 用户名，必填且不能为空白
+          example: zhangsan
+        password:
+          type: string
+          format: password
+          description: 登录密码，必填且不能为空白
+          example: '12345678'
+    EmailCodeRequest:
+      type: object
+      description: 发送邮箱验证码请求体
+      required: [email, scene]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 128
+          pattern: '^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+          description: 收件邮箱，长度 ≤ 128
+          example: zhangsan@example.com
+        scene:
+          type: string
+          enum: [login, register]
+          description: 发码场景：login=邮箱登录（邮箱必须已注册）；register=注册（邮箱必须未注册）
+          example: register
+    EmailLoginRequest:
+      type: object
+      description: 邮箱验证码登录请求体
+      required: [email, code]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 128
+          pattern: '^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+          description: 已注册邮箱，长度 ≤ 128
+          example: zhangsan@example.com
+        code:
+          type: string
+          description: 邮箱收到的登录验证码
+          example: '483920'
+    PasswordCodeRequest:
+      type: object
+      description: 发送修改密码验证码请求体
+      required: [channel]
+      properties:
+        channel:
+          type: string
+          enum: [email]
+          description: 验证通道：email=绑定邮箱（真实邮件），收件地址由后端按 userId 查库决定
+          example: email
+    PasswordChangeRequest:
+      type: object
+      description: 修改密码请求体
+      required: [channel, code, newPassword]
+      properties:
+        channel:
+          type: string
+          enum: [email]
+          description: 验证通道，须与发码时一致，固定为 email
+          example: email
+        code:
+          type: string
+          description: 邮箱收到的验证码
+          example: '483920'
+        newPassword:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 32
+          description: 新密码，8–32 字符
+          example: new-pass-123
+    EmailBindCodeRequest:
+      type: object
+      description: 发送邮箱绑定验证码请求体
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 128
+          pattern: '^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+          description: 待绑定的新邮箱，长度 ≤ 128
+          example: newmail@qq.com
+    EmailBindRequest:
+      type: object
+      description: 确认绑定/换绑邮箱请求体
+      required: [email, code]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 128
+          pattern: '^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+          description: 与发码时一致的新邮箱，长度 ≤ 128
+          example: newmail@qq.com
+        code:
+          type: string
+          description: 该邮箱收到的绑定验证码
+          example: '483920'
+    UpdateRequest:
+      type: object
+      description: 更新个人信息请求体（patch 语义：字段为 null 表示本次不修改，不能同时为空）
+      properties:
+        nickname:
+          type: string
+          maxLength: 64
+          nullable: true
+          description: 新昵称，null 表示不修改，最长 64 个字符
+          example: 张三
+        avatar:
+          type: string
+          maxLength: 255
+          pattern: '^https?://.+'
+          nullable: true
+          description: 新头像 URL，null 表示不修改，最长 255 字符且须以 http:// 或 https:// 开头
+          example: https://housedesign-1510952277.cos.ap-guangzhou.myqcloud.com/uploads/a3f9.png
+    ResultPost:
+      type: object
+      description: 统一响应，data 为帖子详情
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          example: 200
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/PostResponse'
+    PostResponse:
+      type: object
+      description: 帖子详情响应体（对应 PostResponse；comments 恒为空数组，评论列表另见 GET /api/posts/{postId}/comments）
+      required: [id, userId, likeCount, commentCount, likedByMe, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: 帖子 ID
+          example: 42
+        userId:
+          type: integer
+          format: int64
+          description: 作者用户 ID
+          example: 52
+        authorName:
+          type: string
+          nullable: true
+          description: 作者昵称
+          example: 张三
+        authorAvatar:
+          type: string
+          nullable: true
+          description: 作者头像 URL，可能为 null
+          example: null
+        content:
+          type: string
+          nullable: true
+          description: 帖子正文；纯图片帖子可能为 null 或空白
+          example: 北欧原木风客厅效果图，采光比想象中好很多。
+        images:
+          type: array
+          nullable: true
+          description: 帖子图片 URL 列表；纯文字帖子可能为空
+          items:
+            type: string
+          example:
+            - https://housedesign-1510952277.cos.ap-guangzhou.myqcloud.com/uploads/a3f9.png
+        likeCount:
+          type: integer
+          description: 帖子累计点赞数（走 C-13 实时点赞链路，不入共享缓存）
+          example: 12
+        commentCount:
+          type: integer
+          description: 帖子累计评论数（含回复）
+          example: 5
+        likedByMe:
+          type: boolean
+          description: 当前登录用户是否已点赞该帖子（按当前用户实时计算，不共享缓存）
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+          description: 发布时间，格式 yyyy-MM-dd'T'HH:mm:ss
+          example: '2026-10-14T11:00:00'
+        comments:
+          type: array
+          description: 评论列表；本接口恒为空数组，评论结构见 docs/接口文档.md §5.11 Comment
+          items:
+            type: object
+          example: []
