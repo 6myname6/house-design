@@ -139,6 +139,8 @@ services:
     image: apache/rocketmq:5.3.1
     environment:
       TZ: Asia/Shanghai
+      # 默认堆 1g 对 2C2G 云主机过大，显式压到 128m（脚本读 HEAP_OPTS 覆盖 DEFAULT_HEAP_OPTS）
+      HEAP_OPTS: "-Xms128m -Xmx128m -Xmn64m"
     command: [ "sh", "mqnamesrv" ]
     ports:
       - "9876:9876"
@@ -152,6 +154,8 @@ services:
     image: apache/rocketmq:5.3.1
     environment:
       TZ: Asia/Shanghai
+      # 默认堆 2g + DirectMemory 1g 对 2C2G 云主机过大，显式压到 256m/128m
+      HEAP_OPTS: "-Xms256m -Xmx256m -Xmn128m -XX:MaxDirectMemorySize=128m"
     command: [ "sh", "mqbroker", "-n", "rocketmq-namesrv:9876", "-c", "/home/rocketmq/conf/broker.conf" ]
     ports:
       - "10911:10911"
